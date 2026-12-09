@@ -108,15 +108,38 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
         self._slideshow_name: Optional[str] = None   # auto_rotation or slideshow, see _slideshow_request
         self._upload_waiters: List[_UploadWaiter] = []   # in upload order, see _match_image_added
         self._artmode_waiters: List[Any] = []   # (mode, future) for set_artmode
-        self.get_token()
-            
+        self._token_checked = False     # see _get_token_if_needed
+
     def get_token(self):
         '''
-        Open and close remote control websocket to get/check token
+        Open and close remote control websocket to get/check token.
+        Blocking (sync REST and websocket calls), so not called from the constructor any more. open() now
+        does the same check without blocking, use pair() to ask for a token yourself
         '''
-        tv = SamsungTVWS(self.host, port=self.port, token=self.token, token_file=self.token_file, timeout=self.timeout)
+        SamsungTVWS(self.host, port=self.port, token=self.token, token_file=self.token_file, timeout=self.timeout)
+
+    async def _get_token_if_needed(self) -> None:
+        """
+        2024+ TV's only show the Allow prompt on the remote control channel, so without a token the art
+        channel can't connect. Ask for one there first, once. This used to be done (blocking) in the constructor
+        """
+        if self._token_checked:
+            return
+        self._token_checked = True
+        if self._get_token():
+            return
+        try:
+            info = await asyncio.wait_for(self._get_device_info(), self.timeout or DEFAULT_OPEN_TIMEOUT)
+        except asyncio.TimeoutError:
+            return
+        if ipcontrol.model_year(info) >= 24:
+            try:
+                await self.pair()
+            except Exception as e:
+                _LOGGING.debug("%s: could not get a token on the remote control channel: %r", self.host, e)
 
     async def open(self):
+        await self._get_token_if_needed()
         await super().open()
 
         # Override base class to wait for MS_CHANNEL_READY_EVENT
