@@ -216,11 +216,25 @@ tv.art().delete('MY-F0020')
 tv.art().delete_list(['MY-F0020', 'MY-F0021'])
 
 # List available photo filters
+# on art API 6.0 the filter_id values are capitalised and case sensitive:
+# None, Aqua, ArtDeco, Ink, Wash, Pastel, Feuve (Samsung's own spelling)
 info = tv.art().get_photo_filter_list()
 logging.info(info)
 
 # Apply a filter to a specific piece of art
-tv.art().set_photo_filter('SAM-F0206', 'ink')
+tv.art().set_photo_filter('SAM-F0206', 'Ink')
+
+# Download the preview thumbnails (.webp) for photo filters, keyed by '<filter_id>.webp'
+thumbs = tv.art().get_photo_filter_thumbnail_list(['Ink', 'Wash'])
+logging.info(list(thumbs.keys()))   # ['Ink.webp', 'Wash.webp']
+
+# Reset the art-mode brightness to its default (returns the brightness after the reset)
+tv.art().reset_brightness()
+
+# Get and set the art-mode picture mode (art API 4.3.4.0 and 6.0, not the 2021's 2.03)
+# The value is an integer: 0 = Art, 1 = Photo
+mode = tv.art().get_art_picture_mode()
+tv.art().set_art_picture_mode(1)   # Photo
 
 # List the current matte of each artwork in a category (art API 4.3.4.0 and 6.0, not the 2021's 2.03)
 # category 'MY-C0002' is my pictures, 'MY-C0004' is favourites

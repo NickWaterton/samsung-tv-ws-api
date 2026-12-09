@@ -31,6 +31,15 @@ CHANGE_MATTE_PAYLOAD = (
 CONTENT_MATTE_LIST_PAYLOAD = (
     '{"method": "ms.channel.emit", "params": {"event": "art_app_request", "to": "host", "data": "{\\"request\\": \\"get_content_matte_list\\", \\"category_id\\": \\"MY-C0002\\", \\"id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\", \\"request_id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\"}"}}'
 )
+GET_ART_PICTURE_MODE_PAYLOAD = (
+    '{"method": "ms.channel.emit", "params": {"event": "art_app_request", "to": "host", "data": "{\\"request\\": \\"get_art_picture_mode\\", \\"id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\", \\"request_id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\"}"}}'
+)
+SET_ART_PICTURE_MODE_PAYLOAD = (
+    '{"method": "ms.channel.emit", "params": {"event": "art_app_request", "to": "host", "data": "{\\"request\\": \\"set_art_picture_mode\\", \\"art_picture_mode\\": 2, \\"id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\", \\"request_id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\"}"}}'
+)
+RESET_BRIGHTNESS_PAYLOAD = (
+    '{"method": "ms.channel.emit", "params": {"event": "art_app_request", "to": "host", "data": "{\\"request\\": \\"reset_brightness\\", \\"id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\", \\"request_id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\"}"}}'
+)
 AVAILABLE_SLIDESHOW_INTERVALS_PAYLOAD = (
     '{"method": "ms.channel.emit", "params": {"event": "art_app_request", "to": "host", "data": "{\\"request\\": \\"get_available_slideshow_intervals\\", \\"id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\", \\"request_id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\"}"}}'
 )
@@ -168,6 +177,47 @@ def test_get_content_matte_list(connection: Mock) -> None:
 
         assert result == content_mattes
         connection.send.assert_called_once_with(CONTENT_MATTE_LIST_PAYLOAD)
+
+
+def test_get_art_picture_mode(connection: Mock) -> None:
+    with patch("samsungframetv.art.uuid.uuid4", return_value=REQUEST_UUID):
+        connection.recv.side_effect = [
+            MS_CHANNEL_CONNECT_SAMPLE,
+            MS_CHANNEL_READY_SAMPLE,
+            d2d_reply(art_picture_mode=2),
+        ]
+        tv_art = SamsungTVArt("127.0.0.1")
+
+        assert tv_art.get_art_picture_mode() == 2
+        connection.send.assert_called_once_with(GET_ART_PICTURE_MODE_PAYLOAD)
+
+
+def test_set_art_picture_mode(connection: Mock) -> None:
+    with patch("samsungframetv.art.uuid.uuid4", return_value=REQUEST_UUID):
+        connection.recv.side_effect = [
+            MS_CHANNEL_CONNECT_SAMPLE,
+            MS_CHANNEL_READY_SAMPLE,
+            d2d_reply(value="2"),
+        ]
+        tv_art = SamsungTVArt("127.0.0.1")
+        tv_art.set_art_picture_mode(2)
+
+        connection.send.assert_called_once_with(SET_ART_PICTURE_MODE_PAYLOAD)
+
+
+def test_reset_brightness(connection: Mock) -> None:
+    with patch("samsungframetv.art.uuid.uuid4", return_value=REQUEST_UUID):
+        connection.recv.side_effect = [
+            MS_CHANNEL_CONNECT_SAMPLE,
+            MS_CHANNEL_READY_SAMPLE,
+            d2d_reply(brightness_value="7"),
+        ]
+        tv_art = SamsungTVArt("127.0.0.1")
+
+        assert tv_art.reset_brightness() == "7"
+        connection.send.assert_called_once_with(RESET_BRIGHTNESS_PAYLOAD)
+
+
 def test_get_available_slideshow_intervals(connection: Mock) -> None:
     with patch("samsungframetv.art.uuid.uuid4", return_value=REQUEST_UUID):
         connection.recv.side_effect = [

@@ -616,7 +616,42 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
         )
         data = self._check_reply(data)
         return data
-        
+
+    async def reset_brightness(self):
+        '''reset art-mode brightness to its default, returns the brightness after the reset'''
+        data = await self._send_art_request(
+            {"request": "reset_brightness"}
+        )
+        data = self._check_reply(data)
+        return data.get("brightness_value")
+
+    ART_PICTURE_MODE_ART = 0
+    ART_PICTURE_MODE_PHOTO = 1
+
+    async def get_art_picture_mode(self):
+        '''
+        the art-mode picture mode, as an integer: 0 = Art, 1 = Photo (the Tizen
+        ScreenManagerAmbientScreenPictureType enum, which also has -1 = Invalid). A failed read also
+        returns 0, so 0 does not strictly prove the read worked. Newer art API only (4.3.4.0 and 6.0).
+        '''
+        data = await self._send_art_request(
+            {"request": "get_art_picture_mode"}
+        )
+        data = self._check_reply(data)
+        return data.get("art_picture_mode", 0)
+
+    async def set_art_picture_mode(self, mode):
+        '''
+        set the art-mode picture mode. mode is the integer 0 = Art or 1 = Photo (-1 Invalid is
+        rejected). Newer art API only (4.3.4.0 and 6.0). While the TV's picture-setting mode is
+        active the value is stored and applied later, but the TV still replies success.
+        '''
+        data = await self._send_art_request(
+            {"request": "set_art_picture_mode", "art_picture_mode": mode}
+        )
+        data = self._check_reply(data)
+        return data
+
     async def get_color_temperature(self):
         # art API 4.3.4.0 (2022) only answers get_artmode_settings, earlier versions return error -9 for it
         await self._legacy_api()   # reads the art api version
@@ -698,6 +733,46 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
         thumbnail_data_dict: Dict[str, bytes] = {}
         while current_thumb+1 < total_num_thumbnails:
             # the TV leaves out items it has no thumbnail for and closes the socket early
+            header = await self._read_thumbnail_header(reader, writer, requested, eof_ok=bool(thumbnail_data_dict))
+            if header is None:
+                break
+            thumbnail_data_len = int(header["fileLength"])
+            current_thumb = int(header["num"])
+            total_num_thumbnails = int(header["total"])
+            filename = "{}.{}".format(header["fileID"], header["fileType"])
+            thumbnail_data_dict[filename] = await reader.readexactly(thumbnail_data_len)
+        writer.close()
+        helper.log_missing_thumbnails(self.host, requested, thumbnail_data_dict)
+        return thumbnail_data_dict
+
+    async def get_photo_filter_thumbnail_list(self, filter_id_list=[]):
+        '''
+        the preview thumbnails (.webp) for photo filters, as {'<filter_id>.webp': bytes}. filter_id
+        values are those returned by get_photo_filter_list. Like get_thumbnail_list, the images arrive
+        over the content-sharing socket, and the TV leaves out any filter_id it has no thumbnail for.
+        Photo filters are a 2022+ feature (art API 4.3.4.0 and 6.0); the 2021's 2.03 does not have it.
+        '''
+        if isinstance(filter_id_list, str):
+            filter_id_list = [filter_id_list]
+        requested = list(filter_id_list)
+        data = await self._send_art_request(
+            {
+                "request": "get_photo_filter_thumbnail_list",
+                "filter_id_list": [{"filter_id": id} for id in requested],
+                "conn_info": {
+                    "d2d_mode": "socket",
+                    "connection_id": random.randrange(4 * 1024 * 1024 * 1024),
+                    "id": self.get_uuid(),
+                }
+            }
+        )
+        data = self._check_reply(data)
+        conn_info = helper.parse_json_string(data["conn_info"], {})
+        reader, writer = await self._open_d2d_connection(conn_info)
+        total_num_thumbnails = 1
+        current_thumb = -1
+        thumbnail_data_dict: Dict[str, bytes] = {}
+        while current_thumb+1 < total_num_thumbnails:
             header = await self._read_thumbnail_header(reader, writer, requested, eof_ok=bool(thumbnail_data_dict))
             if header is None:
                 break
