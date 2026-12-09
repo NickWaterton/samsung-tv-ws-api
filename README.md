@@ -145,6 +145,8 @@ Older Frames (2017 and 2018, art API below 2, eg `0.97` or `1.07`) handle upload
 
 If the TV rejects the connection with `ms.channel.timeOut`, the library raises `ChannelTimeoutError` (a `ConnectionFailure`). This usually means the token is missing, or belongs to another TV, so use a separate token file for each TV.
 
+If you use and like this library for art mode, [Buy me a coffee](https://paypal.me/NWaterton).
+
 #### Art error codes
 
 When the TV refuses an art request it sends an error code, which the library raises as an `ArtError` (a `ResponseError`, so existing handlers still work). The exception has `code` (the number), `error` (an `exceptions.ArtErrorCode`, or `None` for a number we don't know), `request` (the request name) and `request_id`, and its message explains the code. The codes come from the decompiled art app and are the same on art API 2.03, 4.3.4.0 and 6.0.
@@ -178,8 +180,6 @@ except exceptions.ArtInvalidRequestError as e:
 except exceptions.ArtTemporarilyUnavailableError:
     print('art app busy, try again')
 ```
-
-If you use and like this library for art mode, [Buy me a coffee](https://paypal.me/NWaterton).
 
 TVs that support art mode (such as The Frame) can be controlled as follows:
 
