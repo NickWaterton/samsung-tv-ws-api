@@ -177,7 +177,9 @@ async def _step(results: Dict[str, Any], name: str, call: Callable[[], Awaitable
         return value
     except Exception as e:
         results[name] = {"ok": False, "error": repr(e)}
-        if isinstance(e, exceptions.ResponseError) and "error number -9" in str(e):
+        if isinstance(e, exceptions.ArtNotSupportedError) or (
+            isinstance(e, exceptions.ResponseError) and "error number -9" in str(e)
+        ):
             # the TV does not know this request, eg get_device_info on art API 0.97
             results[name]["unsupported"] = True
         _LOGGING.debug("%s failed: %r", name, e)

@@ -172,10 +172,7 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
             pass
         self.pending_requests.pop(request_uuid, None)
         if data and data.get("event", "*") == "error":
-            raise exceptions.ResponseError(
-                f"{helper.parse_json_string(data['request_data'], {}).get('request')} request failed "
-                f"with error number {data['error_code']}"
-            )
+            raise helper.art_error_from_reply(data)
         return data
 
     def _check_reply(self, data: Optional[_T]) -> _T:
