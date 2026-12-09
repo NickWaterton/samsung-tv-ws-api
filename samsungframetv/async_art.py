@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional, Union, Callable, Awaitable, TypeVa
 from urllib.parse import urlparse
 import uuid
 
-from . import exceptions, helper
+from . import capabilities, exceptions, helper
 from .command import SamsungTVCommand
 from .async_connection import SamsungTVWSAsyncConnection, DEFAULT_OPEN_TIMEOUT
 from .remote import SamsungTVWS
@@ -74,6 +74,9 @@ class ArtChannelEmitCommand(SamsungTVCommand):
 
 
 class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
+    # fail at once on requests the TV's art API version does not have, see capabilities.py
+    check_capabilities = True
+
     def __init__(
         self,
         host,
@@ -223,6 +226,7 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
             raise exceptions.ArtServiceUnavailableError(
                 "{} art service is not answering, retry in {:.0f}s".format(self.host, remaining)
             )
+        self._check_supported(request_data.get("request"))
         if not request_data.get("id"):
             request_data["id"] = self.get_uuid()            #old api
         request_data["request_id"] = request_data["id"]     #new api
@@ -239,6 +243,17 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
         else:
             self._art_timeouts = self._art_cooldown = 0
         return data
+
+    def _check_supported(self, request: Optional[str]) -> None:
+        """
+        raise ArtNotSupportedError, without sending, for a request this TV's art API version does not have.
+        2022+ Frames don't answer those, so they would only time out. Set check_capabilities False to send anyway
+        """
+        version = getattr(self, "_api_version", None)
+        if self.check_capabilities and not capabilities.request_supported(version, request):
+            error = exceptions.art_error(exceptions.ArtErrorCode.NOT_SUPPORTED_API, request)
+            error.args = ("{} has no {} request on art API {}, not sent".format(self.host, request, version),)
+            raise error
 
     def reset_art_service(self) -> None:
         """forget past timeouts, eg when you know the TV has just been turned on"""
@@ -455,6 +470,25 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
         data = self._check_reply(data)
         self._api_version = data["version"]
         return data["version"]
+
+    async def get_capabilities(self, refresh: bool = False) -> capabilities.ArtCapabilities:
+        """
+        what this TV's art app can do: the requests its art API version accepts, and the get_device_info
+        flags (sensors, My Shelf and so on). Read once and kept, refresh=True reads it again
+        """
+        cached = getattr(self, "_capabilities", None)
+        if cached is not None and not refresh:
+            return cached
+        if refresh or getattr(self, "_api_version", None) is None:
+            await self.get_api_version()
+        try:
+            device_info = await self.get_device_info()
+        except (exceptions.ResponseError, exceptions.ArtRequestTimeoutError) as e:
+            # 2017/2018 Frames have no get_device_info
+            _LOGGING.debug("no art device info: %s", e)
+            device_info = {}
+        self._capabilities = capabilities.ArtCapabilities(self._api_version, device_info)
+        return self._capabilities
 
     async def _open_d2d_connection(self, conn_info, secured=None):
         """connect to the socket the TV named in conn_info for a thumbnail or upload transfer"""

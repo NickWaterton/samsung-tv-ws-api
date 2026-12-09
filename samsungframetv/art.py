@@ -23,7 +23,7 @@ import uuid
 import requests
 import websocket
 
-from . import exceptions, helper, ipcontrol
+from . import capabilities, exceptions, helper, ipcontrol
 from .command import SamsungTVCommand
 from .connection import SamsungTVWSConnection
 from .event import D2D_SERVICE_MESSAGE_EVENT, MS_CHANNEL_READY_EVENT
@@ -60,6 +60,9 @@ class ArtChannelEmitCommand(SamsungTVCommand):
 
 
 class SamsungTVArt(SamsungTVWSConnection):
+    # fail at once on requests the TV's art API version does not have, see capabilities.py
+    check_capabilities = True
+
     def __init__(
         self,
         host,
@@ -180,13 +183,25 @@ class SamsungTVArt(SamsungTVWSConnection):
         request_data: Dict[str, Any],
         wait_for_event: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
+        self._check_supported(request_data.get("request"))
         if not request_data.get("id"):
             request_data["id"] = self.get_uuid()            #old api
-        request_data["request_id"] = request_data["id"]     #new api  
+        request_data["request_id"] = request_data["id"]     #new api
         self._last_art_request = request_data.get("request")
         # no key press delay, the reply is what we wait for
         self.send_command(ArtChannelEmitCommand.art_app_request(request_data), key_press_delay=0)
         return self.wait_for_response(wait_for_event, request_data["id"])
+
+    def _check_supported(self, request: Optional[str]) -> None:
+        """
+        raise ArtNotSupportedError, without sending, for a request this TV's art API version does not have.
+        2022+ Frames don't answer those, so they would only time out. Set check_capabilities False to send anyway
+        """
+        version = getattr(self, "_api_version", None)
+        if self.check_capabilities and not capabilities.request_supported(version, request):
+            error = exceptions.art_error(exceptions.ArtErrorCode.NOT_SUPPORTED_API, request)
+            error.args = ("{} has no {} request on art API {}, not sent".format(self.host, request, version),)
+            raise error
 
     def _get_rest_api(self) -> SamsungTVRest:
         if self._rest_api is None:
@@ -271,6 +286,25 @@ class SamsungTVArt(SamsungTVWSConnection):
         data = self._check_reply(data)
         self._api_version = data["version"]
         return data["version"]
+
+    def get_capabilities(self, refresh: bool = False) -> capabilities.ArtCapabilities:
+        """
+        what this TV's art app can do: the requests its art API version accepts, and the get_device_info
+        flags (sensors, My Shelf and so on). Read once and kept, refresh=True reads it again
+        """
+        cached = getattr(self, "_capabilities", None)
+        if cached is not None and not refresh:
+            return cached
+        if refresh or getattr(self, "_api_version", None) is None:
+            self.get_api_version()
+        try:
+            device_info = self.get_device_info()
+        except (exceptions.ResponseError, exceptions.TimeoutError) as e:
+            # 2017/2018 Frames have no get_device_info
+            _LOGGING.debug("no art device info: %s", e)
+            device_info = {}
+        self._capabilities = capabilities.ArtCapabilities(self._api_version, device_info)
+        return self._capabilities
 
     def get_device_info(self):
         data = self._send_art_request(
