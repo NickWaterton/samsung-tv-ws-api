@@ -124,10 +124,7 @@ class SamsungTVArt(SamsungTVWSConnection):
                 sub_event = data.get("event", "*")
                 _LOGGING.debug('sub_event: {}, wait_for_event: {}'.format(sub_event, wait_for_event))
                 if sub_event == "error":
-                    raise exceptions.ResponseError(
-                        f"{helper.parse_json_string(data['request_data'], {}).get('request')} request failed "
-                        f"with error number {data['error_code']}"
-                    )
+                    raise helper.art_error_from_reply(data)
                 # Check sub event, return if found or not defined
                 if not wait_for_event or sub_event == wait_for_event:
                     return data
@@ -825,9 +822,7 @@ class SamsungTVArt(SamsungTVWSConnection):
                 sub_event = data.get("event", "*")
                 if data.get("request_id", data.get("id")) == request_id:
                     if sub_event == "error":
-                        raise exceptions.ResponseError(
-                            f"set_artmode_status request failed with error number {data['error_code']}"
-                        )
+                        raise helper.art_error_from_reply(data, "set_artmode_status")
                     return data.get("status", data.get("value", mode)) == mode
                 if sub_event in ("art_mode_changed", "artmode_status") and data.get("status", data.get("value")) == mode:
                     return True

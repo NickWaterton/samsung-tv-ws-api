@@ -226,3 +226,22 @@ def get_ssl_context() -> ssl.SSLContext:
     
 def is_true(value):
     return value.lower() in ["on", "true"] if isinstance(value, str) else value in [True, 1]
+
+
+def art_error_from_reply(data: Dict[str, Any], request: Optional[str] = None) -> "exceptions.ArtError":
+    """
+    the exception for an art 'error' event. request_data is the original request as a JSON string,
+    the id is request_id (2022) or id (2021). request: the request name to use if request_data has none
+    """
+    try:
+        request_data = parse_json_string(data.get("request_data"), {})
+    except ValueError:
+        request_data = {}
+    if not isinstance(request_data, dict):
+        request_data = {}
+    return exceptions.art_error(
+        data.get("error_code"),
+        request=request_data.get("request", request),
+        request_id=data.get("request_id", data.get("id")),
+        request_data=request_data,
+    )

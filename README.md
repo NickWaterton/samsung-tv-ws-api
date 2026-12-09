@@ -147,6 +147,40 @@ If the TV rejects the connection with `ms.channel.timeOut`, the library raises `
 
 If you use and like this library for art mode, [Buy me a coffee](https://paypal.me/NWaterton).
 
+#### Art error codes
+
+When the TV refuses an art request it sends an error code, which the library raises as an `ArtError` (a `ResponseError`, so existing handlers still work). The exception has `code` (the number), `error` (an `exceptions.ArtErrorCode`, or `None` for a number we don't know), `request` (the request name) and `request_id`, and its message explains the code. The codes come from the decompiled art app and are the same on art API 2.03, 4.3.4.0 and 6.0.
+
+| Code | `ArtErrorCode`              | Raised as                         | Meaning                                                               |
+| ---- | --------------------------- | --------------------------------- | --------------------------------------------------------------------- |
+| -1   | `SYSTEM_FAIL`               | `ArtError`                        | the TV failed to carry out the request (catch-all)                    |
+| -2   | `NO_PERMISSION`             | `ArtPermissionError`              | Frame terms and conditions not accepted on the TV (6.0 only)          |
+| -3   | `NO_MEMORY`                 | `ArtError`                        | defined but not sent                                                  |
+| -4   | `FILE_NOT_FOUND`            | `ArtError`                        | defined but not sent                                                  |
+| -5   | `DB_ERROR`                  | `ArtError`                        | the TV could not read its art database                                |
+| -6   | `REQUEST_PARSE_FAIL`        | `ArtInvalidRequestError`          | request could not be read, or a required field is missing             |
+| -7   | `INVALID_PARAMETER`         | `ArtInvalidRequestError`          | a value is not valid, eg unknown `content_id` or `matte_id`           |
+| -8   | `SSO_REQUIRED`              | `ArtPermissionError`              | sign in to a Samsung account on the TV (subscription requests)        |
+| -9   | `NOT_SUPPORTED_API`         | `ArtNotSupportedError`            | unknown request (2.03 and older only)                                 |
+| -10  | `TEMPORARILY_UNAVAILABLE`   | `ArtTemporarilyUnavailableError`  | the art app is busy or not ready yet, try again shortly               |
+| -11  | `INSUFFICIENT_SPACE`        | `ArtStorageFullError`             | My Photos storage is full                                             |
+| -12  | `CHECKOUT_IN_PROGRESS`      | `ArtTemporarilyUnavailableError`  | a purchase or subscription change is in progress                      |
+| -13  | `PREVIEW_NOT_STARTED`       | `ArtError`                        | defined but not sent                                                  |
+| -14  | `INSUFFICIENT_SYSTEM_SPACE` | `ArtStorageFullError`             | the TV's system storage is full (2022 and later)                      |
+
+2022 and later Frames never send -9: they don't answer a request they don't know, so it raises `ArtRequestTimeoutError` instead.
+
+```python
+from samsungframetv import exceptions
+
+try:
+    await art.change_matte('MY_F0003', 'modern_apricot')
+except exceptions.ArtInvalidRequestError as e:
+    print('bad matte or content id:', e.code, e.error)
+except exceptions.ArtTemporarilyUnavailableError:
+    print('art app busy, try again')
+```
+
 TVs that support art mode (such as The Frame) can be controlled as follows:
 
 ```python
