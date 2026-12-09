@@ -382,6 +382,38 @@ class SamsungTVArt(SamsungTVWSConnection):
         data = self._check_reply(data)
         return data
 
+    def reset_brightness(self):
+        '''reset art-mode brightness to its default, returns the brightness after the reset'''
+        data = self._send_art_request(
+            {"request": "reset_brightness"}
+        )
+        data = self._check_reply(data)
+        return data.get("brightness_value")
+
+    def get_art_picture_mode(self):
+        '''
+        the art-mode picture mode, as an integer. The number maps to a Tizen system enum
+        (ScreenManagerAmbientScreenPictureType) whose names are not in the art app, so the valid
+        values are whatever the TV reports here. Newer art API only (4.3.4.0 and 6.0).
+        '''
+        data = self._send_art_request(
+            {"request": "get_art_picture_mode"}
+        )
+        data = self._check_reply(data)
+        return data.get("art_picture_mode", 0)
+
+    def set_art_picture_mode(self, mode):
+        '''
+        set the art-mode picture mode. mode is an integer from get_art_picture_mode. Newer art API
+        only (4.3.4.0 and 6.0). While the TV's picture-setting mode is active the value is stored and
+        applied later, but the TV still replies success.
+        '''
+        data = self._send_art_request(
+            {"request": "set_art_picture_mode", "art_picture_mode": mode}
+        )
+        data = self._check_reply(data)
+        return data
+
     def get_color_temperature(self):
         # art API 4.3.4.0 (2022) only answers get_artmode_settings, earlier versions return error -9 for it
         self._legacy_api()   # reads the art api version
