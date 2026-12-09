@@ -763,6 +763,20 @@ class SamsungTVArt(SamsungTVWSConnection):
         data = self._check_reply(data)
         return helper.parse_matte_list(data, include_colour)
 
+    def get_content_matte_list(self, category_id, sub_category_id=None):
+        '''
+        the current matte of each artwork in a category, as a list of
+        {'content_id', 'matte_id', 'portrait_matte_id'}. category_id is required (eg 'MY-C0002' for
+        my pictures, 'MY-C0004' for favourites); sub_category_id narrows it where the TV uses sub
+        categories. Newer art API only (4.3.4.0 and 6.0); the 2021 (2.03) does not have it.
+        '''
+        art_request = {"request": "get_content_matte_list", "category_id": category_id}
+        if sub_category_id:
+            art_request["sub_category_id"] = sub_category_id
+        data = self._send_art_request(art_request)
+        data = self._check_reply(data)
+        return helper.parse_json_string(data["content_matte_list"], [])
+
     def change_matte(self, content_id, matte_id=None, portrait_matte=None):
         '''
         matte is name_color eg flexible_polar or none

@@ -221,6 +221,11 @@ logging.info(info)
 
 # Apply a filter to a specific piece of art
 tv.art().set_photo_filter('SAM-F0206', 'ink')
+
+# List the current matte of each artwork in a category (art API 4.3.4.0 and 6.0, not the 2021's 2.03)
+# category 'MY-C0002' is my pictures, 'MY-C0004' is favourites
+mattes = tv.art().get_content_matte_list('MY-C0002')
+logging.info(mattes)   # [{'content_id': 'MY-F0001', 'matte_id': 'shadowbox_polar', 'portrait_matte_id': 'none'}, ...]
 ```
 
 ### Power State and IP Control

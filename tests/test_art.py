@@ -28,6 +28,9 @@ AVAILABLE_PAYLOAD = (
 CHANGE_MATTE_PAYLOAD = (
     '{"method": "ms.channel.emit", "params": {"event": "art_app_request", "to": "host", "data": "{\\"request\\": \\"change_matte\\", \\"content_id\\": \\"test\\", \\"matte_id\\": \\"none\\", \\"id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\", \\"request_id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\"}"}}'
 )
+CONTENT_MATTE_LIST_PAYLOAD = (
+    '{"method": "ms.channel.emit", "params": {"event": "art_app_request", "to": "host", "data": "{\\"request\\": \\"get_content_matte_list\\", \\"category_id\\": \\"MY-C0002\\", \\"id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\", \\"request_id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\"}"}}'
+)
 SEND_IMAGE_PAYLOAD = (
     '{"method": "ms.channel.emit", "params": {"event": "art_app_request", "to": "host", "data": "{\\"request\\": \\"send_image\\", \\"file_type\\": \\"png\\", \\"request_id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\", \\"id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\", \\"conn_info\\": {\\"d2d_mode\\": \\"socket\\", \\"connection_id\\": 4091151321, \\"id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\"}, \\"image_date\\": \\"2023:05:02 15:06:39\\", \\"matte_id\\": \\"none\\", \\"portrait_matte_id\\": \\"shadowbox_polar\\", \\"file_size\\": 0}"}}'
 )
@@ -141,6 +144,24 @@ def test_change_matte(connection: Mock) -> None:
         tv_art.change_matte("test", "none")
 
         connection.send.assert_called_once_with(CHANGE_MATTE_PAYLOAD)
+
+
+def test_get_content_matte_list(connection: Mock) -> None:
+    with patch("samsungframetv.art.uuid.uuid4", return_value=REQUEST_UUID):
+        content_mattes = [
+            {"content_id": "MY-F0001", "matte_id": "shadowbox_polar", "portrait_matte_id": "none"},
+            {"content_id": "MY-F0002", "matte_id": "none", "portrait_matte_id": "none"},
+        ]
+        connection.recv.side_effect = [
+            MS_CHANNEL_CONNECT_SAMPLE,
+            MS_CHANNEL_READY_SAMPLE,
+            d2d_reply(content_matte_list=json.dumps(content_mattes)),
+        ]
+        tv_art = SamsungTVArt("127.0.0.1")
+        result = tv_art.get_content_matte_list("MY-C0002")
+
+        assert result == content_mattes
+        connection.send.assert_called_once_with(CONTENT_MATTE_LIST_PAYLOAD)
 
 
 def test_send_image_failure(connection: Mock) -> None:
