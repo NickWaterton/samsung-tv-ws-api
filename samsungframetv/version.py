@@ -37,4 +37,10 @@
 #               (2021 sends no reply to 'on'), helper.split_matte_id()/same_matte() for upper case matte ids,
 #               helper.parse_json_string() for '' and HTML entities, diagnose redacts the transfer key and has --watch
 
-__version__ = '4.2.0'
+# version 4.3.0 N Waterton December 2026 - art API 6.0 command completeness: get_content_matte_list() lists the per-content
+#               default mattes for a category, get_art_picture_mode()/set_art_picture_mode() and reset_brightness()
+#               (art API 4.3.4.0 and 6.0), get_available_slideshow_intervals() and get_myphoto_available_memory() (6.0 only),
+#               get_photo_filter_thumbnail_list() downloads the photo filter previews (photo filter ids are case sensitive,
+#               eg 'Ink', 'Wash')
+
+__version__ = '4.3.0'
