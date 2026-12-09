@@ -216,11 +216,17 @@ tv.art().delete('MY-F0020')
 tv.art().delete_list(['MY-F0020', 'MY-F0021'])
 
 # List available photo filters
+# on art API 6.0 the filter_id values are capitalised and case sensitive:
+# None, Aqua, ArtDeco, Ink, Wash, Pastel, Feuve (Samsung's own spelling)
 info = tv.art().get_photo_filter_list()
 logging.info(info)
 
 # Apply a filter to a specific piece of art
-tv.art().set_photo_filter('SAM-F0206', 'ink')
+tv.art().set_photo_filter('SAM-F0206', 'Ink')
+
+# Download the preview thumbnails (.webp) for photo filters, keyed by '<filter_id>.webp'
+thumbs = tv.art().get_photo_filter_thumbnail_list(['Ink', 'Wash'])
+logging.info(list(thumbs.keys()))   # ['Ink.webp', 'Wash.webp']
 
 # The slideshow intervals the TV offers, in minutes (art API 6.0 only)
 intervals = tv.art().get_available_slideshow_intervals()

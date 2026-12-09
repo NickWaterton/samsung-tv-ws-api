@@ -150,3 +150,32 @@ def test_sync_one_by_one_keeps_the_others() -> None:
     tv._send_art_request = Mock(return_value=REPLY)
     tv._open_d2d_socket = Mock(side_effect=[FakeSocket(stream((0, 1, "MY_F0020", GOOD))), FakeSocket(b"")])
     assert tv.get_thumbnail(["MY_F0020", "SAM-S10000497"]) == [bytearray(GOOD)]
+
+
+def filter_stream(*files: tuple) -> bytes:
+    """transfer-socket bytes for photo filter thumbnails: (num, total, filter_id, data) as .webp"""
+    out = b""
+    for num, total, filter_id, data in files:
+        header = json.dumps(
+            {"num": num, "total": total, "fileID": filter_id, "fileType": "webp", "fileLength": len(data)}
+        ).encode()
+        out += len(header).to_bytes(4, "big") + header + data
+    return out
+
+
+@pytest.mark.asyncio
+async def test_async_photo_filter_thumbnail_list() -> None:
+    tv = async_tv("4.3.4.0")
+    writer = Mock()
+    tv._open_d2d_connection = AsyncMock(
+        return_value=(FakeReader(filter_stream((0, 2, "Ink", GOOD), (1, 2, "Wash", GOOD))), writer)
+    )
+    assert await tv.get_photo_filter_thumbnail_list(["Ink", "Wash"]) == {"Ink.webp": GOOD, "Wash.webp": GOOD}
+    writer.close.assert_called_once()
+
+
+def test_sync_photo_filter_thumbnail_list() -> None:
+    tv = SamsungTVArt("127.0.0.1", port=8002, token="token")
+    tv._send_art_request = Mock(return_value=REPLY)
+    tv._open_d2d_socket = Mock(return_value=FakeSocket(filter_stream((0, 1, "Ink", GOOD))))
+    assert tv.get_photo_filter_thumbnail_list(["Ink"]) == {"Ink.webp": bytearray(GOOD)}
