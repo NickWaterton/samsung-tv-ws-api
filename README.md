@@ -145,6 +145,8 @@ Older Frames (2017 and 2018, art API below 2, eg `0.97` or `1.07`) handle upload
 
 If the TV rejects the connection with `ms.channel.timeOut`, the library raises `ChannelTimeoutError` (a `ConnectionFailure`). This usually means the token is missing, or belongs to another TV, so use a separate token file for each TV.
 
+With the sync `SamsungTVArt`, an art request waits up to 5 seconds in all for its reply (`art.ART_RESPONSE_TIMEOUT`), or for the connection `timeout` if that is longer, even if the TV sends other messages meanwhile or no `timeout` was set. If no reply arrives it raises `ArtRequestTimeoutError` (also an `exceptions.TimeoutError` and an `AssertionError`, so older handlers still catch it). `upload()` waits up to 30 seconds (`timeout`) for the TV to confirm, and returns `None` if it doesn't. Thumbnail and upload transfer sockets give up after 10 seconds without data.
+
 If you use and like this library for art mode, [Buy me a coffee](https://paypal.me/NWaterton).
 
 TVs that support art mode (such as The Frame) can be controlled as follows:

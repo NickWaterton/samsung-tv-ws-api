@@ -119,7 +119,7 @@ def sync_tv(replies: List[Dict[str, Any]]) -> SamsungTVArt:
     def send_command(command: Any, key_press_delay: Any = None) -> None:
         queue.extend(with_id(replies, json.loads(command.params["data"])["id"]))
 
-    def get_websocket_message() -> Dict[str, Any]:
+    def get_websocket_message(timeout: Any = None) -> Dict[str, Any]:
         if not queue:
             raise exceptions.TimeoutError("Websocket Time out")
         return queue.pop(0)

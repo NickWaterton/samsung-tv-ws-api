@@ -34,6 +34,14 @@ _LOGGING = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 ART_ENDPOINT = "com.samsung.art-app"
+# seconds to wait for the reply to an art request, or for the connection timeout if that is longer.
+# Other messages (eg art mode changes) can arrive meanwhile, so this is the limit for the whole wait,
+# not for each message. The same as async_art.ART_RESPONSE_TIMEOUT
+ART_RESPONSE_TIMEOUT = 5
+# seconds to wait for image_added after an upload
+UPLOAD_TIMEOUT = 30
+# seconds a thumbnail or upload transfer socket may sit idle, when there is no longer connection timeout
+D2D_SOCKET_TIMEOUT = 10
 
 
 class ArtChannelEmitCommand(SamsungTVCommand):
@@ -97,10 +105,23 @@ class SamsungTVArt(SamsungTVWSConnection):
         self.art_uuid = str(uuid.uuid4())
         return self.art_uuid
 
-    def get_websocket_message(self):
+    def _response_timeout(self, timeout: Optional[float] = None) -> float:
+        """how long to wait for a reply in all, never unlimited, even if the connection has no timeout"""
+        if timeout is not None:
+            return timeout
+        return max(self.timeout or 0, ART_RESPONSE_TIMEOUT)
+
+    def get_websocket_message(self, timeout: Optional[float] = None):
+        """the next message, raises exceptions.TimeoutError if none arrives within timeout (default: the connection's)"""
         try:
             assert self.connection
-            raw_data = self.connection.recv()
+            if timeout is not None:
+                self.connection.settimeout(max(timeout, 0.01))
+            try:
+                raw_data = self.connection.recv()
+            finally:
+                if timeout is not None and self.connection:
+                    self.connection.settimeout(self.timeout)
             response = helper.process_api_response(raw_data)
             event = response.get("event", "*")
             self._websocket_event(event, response)
@@ -114,10 +135,23 @@ class SamsungTVArt(SamsungTVWSConnection):
             raise exceptions.TimeoutError('Websocket Time out: {}'.format(e)) from e
         return {}
 
-    def wait_for_response(self, wait_for_event, request_uuid=None, or_no_id=False):
-        """or_no_id also accepts a message without an id, eg image_added from art API 4.3.4.0"""
+    def wait_for_response(self, wait_for_event, request_uuid=None, or_no_id=False, timeout: Optional[float] = None):
+        """
+        or_no_id also accepts a message without an id, eg image_added from art API 4.3.4.0.
+        Raises ArtRequestTimeoutError if the reply has not arrived within timeout seconds (default
+        ART_RESPONSE_TIMEOUT, or the connection timeout if longer), however many other messages arrive
+        """
+        deadline = time.monotonic() + self._response_timeout(timeout)
         while True:
-            data = self.get_websocket_message()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise self._art_timeout_error()
+            try:
+                data = self.get_websocket_message(timeout=remaining)
+            except exceptions.ArtRequestTimeoutError:
+                raise
+            except exceptions.TimeoutError as e:
+                raise self._art_timeout_error() from e
             message_uuid = data.get('request_id', data.get('id'))
             _LOGGING.debug('request_uuid: {}, message uuid: {}'.format(request_uuid, message_uuid))
             if message_uuid == request_uuid or (or_no_id and message_uuid is None):
@@ -133,12 +167,15 @@ class SamsungTVArt(SamsungTVWSConnection):
                     return data
         return None
 
+    def _art_timeout_error(self) -> exceptions.ArtRequestTimeoutError:
+        return exceptions.ArtRequestTimeoutError(
+            "{} did not answer the art request {}".format(self.host, getattr(self, "_last_art_request", None))
+        )
+
     def _check_reply(self, data: Optional[_T]) -> _T:
         """raise ArtRequestTimeoutError when an art request got no answer (used to be a bare assert)"""
         if not data:
-            raise exceptions.ArtRequestTimeoutError(
-                "{} did not answer the art request {}".format(self.host, getattr(self, "_last_art_request", None))
-            )
+            raise self._art_timeout_error()
         return data
 
     def _send_art_request(
@@ -205,6 +242,8 @@ class SamsungTVArt(SamsungTVWSConnection):
         if secured is None:
             secured = conn_info.get("secured", False)
         art_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        # a TV that stops sending part way through must not block the caller forever
+        art_socket.settimeout(max(self.timeout or 0, D2D_SOCKET_TIMEOUT))
         if secured:
             time.sleep(helper.D2D_SECURED_CONNECT_DELAY)
             art_socket = get_ssl_context().wrap_socket(art_socket)
@@ -628,7 +667,7 @@ class SamsungTVArt(SamsungTVWSConnection):
         helper.log_missing_thumbnails(self.host, content_id_list, thumbnail_data_dict)
         return thumbnail_data_dict if as_dict else list(thumbnail_data_dict.values()) if len(content_id_list) > 1 else thumbnail_data
 
-    def upload(self, file, matte="shadowbox_polar", portrait_matte="shadowbox_polar", file_type="png", date=None, CHUNK_SIZE=64*1024):
+    def upload(self, file, matte="shadowbox_polar", portrait_matte="shadowbox_polar", file_type="png", date=None, CHUNK_SIZE=64*1024, timeout=UPLOAD_TIMEOUT):
         '''
         NOTE: both id's and request_id have to be the same
         
@@ -698,7 +737,7 @@ class SamsungTVArt(SamsungTVWSConnection):
             date = datetime.now().strftime("%Y:%m:%d %H:%M:%S")
 
         if self._legacy_api():
-            return self._upload_binary(b"".join(chunker(file)), matte, file_type)
+            return self._upload_binary(b"".join(chunker(file)), matte, file_type, timeout)
 
         upload_id = self.get_uuid()
         data = self._send_art_request(
@@ -741,10 +780,14 @@ class SamsungTVArt(SamsungTVWSConnection):
         for chunk in chunker(file):
             art_socket.send(chunk)
         # art API 2.03 (2021) sends the upload's id with image_added, 4.3.4.0 (2022) sends none
-        data = self.wait_for_response("image_added", upload_id, or_no_id=True)
+        try:
+            data = self.wait_for_response("image_added", upload_id, or_no_id=True, timeout=timeout)
+        except exceptions.ArtRequestTimeoutError:
+            _LOGGING.warning("%s did not confirm the upload within %ss, it may still be added", self.host, timeout)
+            return None
         return data["content_id"] if data else None
 
-    def _upload_binary(self, data, matte, file_type):
+    def _upload_binary(self, data, matte, file_type, timeout=UPLOAD_TIMEOUT):
         """upload in one binary websocket message, as SmartThings does on older art API's (0.97, 1.07)"""
         upload_id = self.get_uuid()
         request = {
@@ -757,7 +800,11 @@ class SamsungTVArt(SamsungTVWSConnection):
             self.open()
         assert self.connection
         self.connection.send_binary(helper.binary_send_image(request, data))
-        response = self.wait_for_response("image_added", upload_id)
+        try:
+            response = self.wait_for_response("image_added", upload_id, timeout=timeout)
+        except exceptions.ArtRequestTimeoutError:
+            _LOGGING.warning("%s did not confirm the upload within %ss, it may still be added", self.host, timeout)
+            return None
         return response["content_id"] if response else None
 
     def delete(self, content_id):
@@ -819,9 +866,13 @@ class SamsungTVArt(SamsungTVWSConnection):
             ),
             key_press_delay=0,
         )
+        deadline = time.monotonic() + self._response_timeout()
         try:
             while True:
-                data = self.get_websocket_message()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                data = self.get_websocket_message(timeout=remaining)
                 sub_event = data.get("event", "*")
                 if data.get("request_id", data.get("id")) == request_id:
                     if sub_event == "error":
