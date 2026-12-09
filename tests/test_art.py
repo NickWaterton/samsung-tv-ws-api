@@ -28,6 +28,12 @@ AVAILABLE_PAYLOAD = (
 CHANGE_MATTE_PAYLOAD = (
     '{"method": "ms.channel.emit", "params": {"event": "art_app_request", "to": "host", "data": "{\\"request\\": \\"change_matte\\", \\"content_id\\": \\"test\\", \\"matte_id\\": \\"none\\", \\"id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\", \\"request_id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\"}"}}'
 )
+AVAILABLE_SLIDESHOW_INTERVALS_PAYLOAD = (
+    '{"method": "ms.channel.emit", "params": {"event": "art_app_request", "to": "host", "data": "{\\"request\\": \\"get_available_slideshow_intervals\\", \\"id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\", \\"request_id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\"}"}}'
+)
+MYPHOTO_AVAILABLE_MEMORY_PAYLOAD = (
+    '{"method": "ms.channel.emit", "params": {"event": "art_app_request", "to": "host", "data": "{\\"request\\": \\"get_myphoto_available_memory\\", \\"id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\", \\"request_id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\"}"}}'
+)
 SEND_IMAGE_PAYLOAD = (
     '{"method": "ms.channel.emit", "params": {"event": "art_app_request", "to": "host", "data": "{\\"request\\": \\"send_image\\", \\"file_type\\": \\"png\\", \\"request_id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\", \\"id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\", \\"conn_info\\": {\\"d2d_mode\\": \\"socket\\", \\"connection_id\\": 4091151321, \\"id\\": \\"07e72228-7110-4655-aaa6-d81b5188c219\\"}, \\"image_date\\": \\"2023:05:02 15:06:39\\", \\"matte_id\\": \\"none\\", \\"portrait_matte_id\\": \\"shadowbox_polar\\", \\"file_size\\": 0}"}}'
 )
@@ -141,6 +147,35 @@ def test_change_matte(connection: Mock) -> None:
         tv_art.change_matte("test", "none")
 
         connection.send.assert_called_once_with(CHANGE_MATTE_PAYLOAD)
+
+
+def test_get_available_slideshow_intervals(connection: Mock) -> None:
+    with patch("samsungframetv.art.uuid.uuid4", return_value=REQUEST_UUID):
+        connection.recv.side_effect = [
+            MS_CHANNEL_CONNECT_SAMPLE,
+            MS_CHANNEL_READY_SAMPLE,
+            d2d_reply(slideshow_interval=json.dumps(["3", "15", "60", "720", "1440", "10080"])),
+        ]
+        tv_art = SamsungTVArt("127.0.0.1")
+
+        assert tv_art.get_available_slideshow_intervals() == ["3", "15", "60", "720", "1440", "10080"]
+        connection.send.assert_called_once_with(AVAILABLE_SLIDESHOW_INTERVALS_PAYLOAD)
+
+
+def test_get_myphoto_available_memory(connection: Mock) -> None:
+    with patch("samsungframetv.art.uuid.uuid4", return_value=REQUEST_UUID):
+        connection.recv.side_effect = [
+            MS_CHANNEL_CONNECT_SAMPLE,
+            MS_CHANNEL_READY_SAMPLE,
+            d2d_reply(available_memory_byte=123456789, is_system_memory_insufficient=False),
+        ]
+        tv_art = SamsungTVArt("127.0.0.1")
+
+        assert tv_art.get_myphoto_available_memory() == {
+            "available_memory_byte": 123456789,
+            "is_system_memory_insufficient": False,
+        }
+        connection.send.assert_called_once_with(MYPHOTO_AVAILABLE_MEMORY_PAYLOAD)
 
 
 def test_send_image_failure(connection: Mock) -> None:

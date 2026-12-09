@@ -360,6 +360,29 @@ class SamsungTVArt(SamsungTVWSConnection):
         '''
         return self._slideshow_request("set", self._slideshow_fields(duration, type, category))
 
+    def get_available_slideshow_intervals(self):
+        '''
+        the slideshow intervals the TV offers, as a list of strings in minutes (eg
+        ['3', '15', '60', '720', '1440', '10080']). The set depends on the TV's flash size and
+        whether an art-mode time limit is enabled. Art API 6.0 only.
+        '''
+        data = self._send_art_request(
+            {"request": "get_available_slideshow_intervals"}
+        )
+        data = self._check_reply(data)
+        return helper.parse_json_string(data["slideshow_interval"], [])
+
+    def get_myphoto_available_memory(self):
+        '''
+        the storage left for uploaded photos, as {'available_memory_byte': int (bytes),
+        'is_system_memory_insufficient': bool}. Art API 6.0 only.
+        '''
+        data = self._send_art_request(
+            {"request": "get_myphoto_available_memory"}
+        )
+        data = self._check_reply(data)
+        return {k: data[k] for k in ("available_memory_byte", "is_system_memory_insufficient") if k in data}
+
     def get_brightness(self):
         # art API 4.3.4.0 (2022) only answers get_artmode_settings, earlier versions return error -9 for it
         self._legacy_api()   # reads the art api version
