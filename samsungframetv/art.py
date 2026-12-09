@@ -390,11 +390,14 @@ class SamsungTVArt(SamsungTVWSConnection):
         data = self._check_reply(data)
         return data.get("brightness_value")
 
+    ART_PICTURE_MODE_ART = 0
+    ART_PICTURE_MODE_PHOTO = 1
+
     def get_art_picture_mode(self):
         '''
-        the art-mode picture mode, as an integer. The number maps to a Tizen system enum
-        (ScreenManagerAmbientScreenPictureType) whose names are not in the art app, so the valid
-        values are whatever the TV reports here. Newer art API only (4.3.4.0 and 6.0).
+        the art-mode picture mode, as an integer: 0 = Art, 1 = Photo (the Tizen
+        ScreenManagerAmbientScreenPictureType enum, which also has -1 = Invalid). A failed read also
+        returns 0, so 0 does not strictly prove the read worked. Newer art API only (4.3.4.0 and 6.0).
         '''
         data = self._send_art_request(
             {"request": "get_art_picture_mode"}
@@ -404,9 +407,9 @@ class SamsungTVArt(SamsungTVWSConnection):
 
     def set_art_picture_mode(self, mode):
         '''
-        set the art-mode picture mode. mode is an integer from get_art_picture_mode. Newer art API
-        only (4.3.4.0 and 6.0). While the TV's picture-setting mode is active the value is stored and
-        applied later, but the TV still replies success.
+        set the art-mode picture mode. mode is the integer 0 = Art or 1 = Photo (-1 Invalid is
+        rejected). Newer art API only (4.3.4.0 and 6.0). While the TV's picture-setting mode is
+        active the value is stored and applied later, but the TV still replies success.
         '''
         data = self._send_art_request(
             {"request": "set_art_picture_mode", "art_picture_mode": mode}

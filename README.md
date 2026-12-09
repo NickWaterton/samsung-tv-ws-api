@@ -226,9 +226,9 @@ tv.art().set_photo_filter('SAM-F0206', 'ink')
 tv.art().reset_brightness()
 
 # Get and set the art-mode picture mode (art API 4.3.4.0 and 6.0, not the 2021's 2.03)
-# The value is an integer that maps to a Tizen system enum, so read the current value to see what is valid
+# The value is an integer: 0 = Art, 1 = Photo
 mode = tv.art().get_art_picture_mode()
-tv.art().set_art_picture_mode(mode)
+tv.art().set_art_picture_mode(1)   # Photo
 ```
 
 ### Power State and IP Control
