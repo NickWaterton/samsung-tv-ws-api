@@ -227,6 +227,14 @@ tv.art().set_photo_filter('SAM-F0206', 'Ink')
 # Download the preview thumbnails (.webp) for photo filters, keyed by '<filter_id>.webp'
 thumbs = tv.art().get_photo_filter_thumbnail_list(['Ink', 'Wash'])
 logging.info(list(thumbs.keys()))   # ['Ink.webp', 'Wash.webp']
+
+# The slideshow intervals the TV offers, in minutes (art API 6.0 only)
+intervals = tv.art().get_available_slideshow_intervals()
+logging.info(intervals)   # eg ['3', '15', '60', '720', '1440', '10080']
+
+# How much room is left for uploaded photos (art API 6.0 only)
+mem = tv.art().get_myphoto_available_memory()
+logging.info(mem)   # {'available_memory_byte': 123456789, 'is_system_memory_insufficient': False}
 ```
 
 ### Power State and IP Control
