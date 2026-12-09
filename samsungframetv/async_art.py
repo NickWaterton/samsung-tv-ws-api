@@ -616,7 +616,42 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
         )
         data = self._check_reply(data)
         return data
-        
+
+    async def reset_brightness(self):
+        '''reset art-mode brightness to its default, returns the brightness after the reset'''
+        data = await self._send_art_request(
+            {"request": "reset_brightness"}
+        )
+        data = self._check_reply(data)
+        return data.get("brightness_value")
+
+    ART_PICTURE_MODE_ART = 0
+    ART_PICTURE_MODE_PHOTO = 1
+
+    async def get_art_picture_mode(self):
+        '''
+        the art-mode picture mode, as an integer: 0 = Art, 1 = Photo (the Tizen
+        ScreenManagerAmbientScreenPictureType enum, which also has -1 = Invalid). A failed read also
+        returns 0, so 0 does not strictly prove the read worked. Newer art API only (4.3.4.0 and 6.0).
+        '''
+        data = await self._send_art_request(
+            {"request": "get_art_picture_mode"}
+        )
+        data = self._check_reply(data)
+        return data.get("art_picture_mode", 0)
+
+    async def set_art_picture_mode(self, mode):
+        '''
+        set the art-mode picture mode. mode is the integer 0 = Art or 1 = Photo (-1 Invalid is
+        rejected). Newer art API only (4.3.4.0 and 6.0). While the TV's picture-setting mode is
+        active the value is stored and applied later, but the TV still replies success.
+        '''
+        data = await self._send_art_request(
+            {"request": "set_art_picture_mode", "art_picture_mode": mode}
+        )
+        data = self._check_reply(data)
+        return data
+
     async def get_color_temperature(self):
         # art API 4.3.4.0 (2022) only answers get_artmode_settings, earlier versions return error -9 for it
         await self._legacy_api()   # reads the art api version

@@ -228,6 +228,14 @@ tv.art().set_photo_filter('SAM-F0206', 'Ink')
 thumbs = tv.art().get_photo_filter_thumbnail_list(['Ink', 'Wash'])
 logging.info(list(thumbs.keys()))   # ['Ink.webp', 'Wash.webp']
 
+# Reset the art-mode brightness to its default (returns the brightness after the reset)
+tv.art().reset_brightness()
+
+# Get and set the art-mode picture mode (art API 4.3.4.0 and 6.0, not the 2021's 2.03)
+# The value is an integer: 0 = Art, 1 = Photo
+mode = tv.art().get_art_picture_mode()
+tv.art().set_art_picture_mode(1)   # Photo
+
 # The slideshow intervals the TV offers, in minutes (art API 6.0 only)
 intervals = tv.art().get_available_slideshow_intervals()
 logging.info(intervals)   # eg ['3', '15', '60', '720', '1440', '10080']
