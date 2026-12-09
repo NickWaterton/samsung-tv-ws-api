@@ -403,6 +403,26 @@ Art Store thumbnails: for some Art Store items (`SAM-...`) the TV accepts the th
 
 The slideshow request was called `auto_rotation` up to art API 2.03 and renamed `slideshow` in 4.3.4.0. `get_slideshow_status()` and `get_auto_rotation_status()` (and the `set_` calls) are the same, and send whichever name the TV answers.
 
+### Art API versions and capabilities
+
+`samsungframetv/capabilities.py` lists which art requests each art API version accepts, taken from the decompiled art app of a 2021 Frame (2.03) and a 2022 Frame (4.3.4.0, and 6.0 after its November 2026 firmware update). The main differences:
+
+- 2.03 asks for each setting on its own (`get_brightness`, `get_color_temperature`, `get_motion_timer`, ...), calls the slideshow `auto_rotation`, and uses `get_api_version`, `get_thumbnail` and `delete_image`.
+- 4.3.4.0 and 6.0 use `get_artmode_settings`, `slideshow`, `api_version` and `get_thumbnail_list`, and add `get/set_art_picture_mode`, list uploads and `tv_information`.
+- 6.0 adds `get_available_slideshow_intervals` and `get_myphoto_available_memory`, and drops `buy_content`, the free trial and the ambient and routine requests. It also stops sending `go_to_standby` and `wakeup`.
+
+A 2021 Frame answers a request it doesn't know with error -9, but 2022 and later Frames don't answer at all, so the request times out. Once the art API version is known (after `get_api_version()`, which the library calls when it needs to), a request that version doesn't have raises `ArtNotSupportedError` straight away, without being sent. Set `art.check_capabilities = False` to send it anyway. Versions with no table (0.97 and 1.07 on 2017 and 2018 Frames, or a future version) are not checked.
+
+`get_capabilities()` returns an `ArtCapabilities` for the TV: `tier`, `requests`, `supports(request)`, `sends_power_events`, and the `get_device_info` flags (`brightness_sensor`, `motion_sensor`, `color_tone`, `myshelf`, `art_effect`, each `None` if the TV doesn't say).
+
+```python
+caps = await art.get_capabilities()
+if caps.supports('get_art_picture_mode'):
+    print(await art.get_art_picture_mode())
+if not caps.sends_power_events:
+    print('this TV sends no standby events, poll get_power_state()')
+```
+
 ### Help with a model I don't own
 
 If your TV is not listed as tested, or something doesn't work, please run the diagnose tool with the TV on and send the report in an issue:
