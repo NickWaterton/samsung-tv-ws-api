@@ -43,4 +43,7 @@
 #               get_photo_filter_thumbnail_list() downloads the photo filter previews (photo filter ids are case sensitive,
 #               eg 'Ink', 'Wash')
 
+# unreleased - SamsungTVAsyncArt() no longer makes blocking REST and websocket calls in its constructor, the 2024+ token
+#               check runs in open() instead
+
 __version__ = '4.3.0'

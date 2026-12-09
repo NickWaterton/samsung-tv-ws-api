@@ -302,6 +302,7 @@ Frame TV art examples are available in `async_art.py`, `async_art_slideshow_anyt
 
 #### Timeouts and recovery (async)
 
+- Creating `SamsungTVAsyncArt` makes no network calls, so it never blocks the event loop. On a 2024 or newer TV with no token, the first `open()` gets one on the remote control channel (press Allow on the TV), which the constructor used to do with blocking calls.
 - Opening a connection gives up after `timeout` seconds (10 if not set), or 60 seconds when there is no token yet, so there is time to press Allow on the TV. A TV that accepts the connection and never answers raises `ConnectionFailure` instead of hanging.
 - If the TV drops the connection (common soon after standby), the next command reconnects once, resumes listening with the same callback, and resends.
 - An exception in your callback is logged, and the listener keeps running.
