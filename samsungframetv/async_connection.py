@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import random
 from types import TracebackType
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Union
 
@@ -31,11 +32,30 @@ _LOGGING = logging.getLogger(__name__)
 
 DEFAULT_OPEN_TIMEOUT = connection.DEFAULT_OPEN_TIMEOUT
 PAIRING_TIMEOUT = connection.PAIRING_TIMEOUT
+# auto_reconnect waits this long before the first attempt, then doubles the wait up to the maximum
+RECONNECT_DELAY_START = 2
+RECONNECT_DELAY_MAX = 60
+
+CONNECTED = "connected"
+DISCONNECTED = "disconnected"
 
 
 class SamsungTVWSAsyncConnection(connection.SamsungTVWSBaseConnection):
+    """
+    auto_reconnect: when the TV drops the connection while listening, reconnect in the background
+    (waiting RECONNECT_DELAY_START seconds, doubling up to RECONNECT_DELAY_MAX) and resume listening with
+    the same callback, until it works or close() is called. Off by default, then listening stops until
+    the next command reconnects.
+    connection_state_callback: called with CONNECTED or DISCONNECTED (may be async) when listening
+    starts, the TV drops the connection, or auto_reconnect gets it back.
+    The websockets library already pings the TV every 20s, so a dead connection is noticed within 40s.
+    """
+
     connection: Optional[ClientConnection]
     _recv_loop: Optional["asyncio.Task[None]"]
+    auto_reconnect: bool = False
+    connection_state_callback: Optional[Callable[[str], Optional[Awaitable[None]]]] = None
+    _reconnect_task: Optional["asyncio.Task[None]"] = None
 
     async def __aenter__(self) -> "SamsungTVWSAsyncConnection":
         return self
@@ -119,8 +139,19 @@ class SamsungTVWSAsyncConnection(connection.SamsungTVWSBaseConnection):
             self._recv_loop = asyncio.ensure_future(
                 self._do_start_listening(callback, self.connection)
             )
+            await self._connection_state(CONNECTED)
             return True
         return False
+
+    async def _connection_state(self, state: str) -> None:
+        if self.connection_state_callback is None:
+            return
+        try:
+            awaitable = self.connection_state_callback(state)
+            if awaitable:
+                await awaitable
+        except Exception:
+            _LOGGING.exception("Error in connection state callback")
 
     async def _do_start_listening(
         self,
@@ -152,9 +183,51 @@ class SamsungTVWSAsyncConnection(connection.SamsungTVWSBaseConnection):
             _LOGGING.debug("Listening Connection closed")
             if self._recv_loop is asyncio.current_task():
                 self._recv_loop = None
+        # close() clears _listening first, so this only runs when the TV dropped the connection
+        if self._listening and self._recv_loop is None:
+            await self._connection_state(DISCONNECTED)
+            if self.auto_reconnect and not self._reconnect_task:
+                self._reconnect_task = asyncio.ensure_future(self._auto_reconnect(callback))
+
+    async def _auto_reconnect(
+        self, callback: Optional[Callable[[str, Any], Optional[Awaitable[None]]]]
+    ) -> None:
+        """reopen in the background with backoff, and resume listening, until it works or close() is called"""
+        delay: float = RECONNECT_DELAY_START
+        try:
+            while self._listening:
+                # jitter, so several clients do not all retry at the same moment
+                await asyncio.sleep(delay * random.uniform(0.8, 1.2))
+                if not self._listening:
+                    return
+                if self._recv_loop:
+                    return  # a command reconnected meanwhile
+                try:
+                    if not self.is_alive():
+                        self.connection = await self.open()
+                    self._recv_loop = asyncio.ensure_future(self._do_start_listening(callback, self.connection))
+                except Exception as e:
+                    _LOGGING.debug("%s: reconnect failed (%r), next try in %ss", self.host, e, delay)
+                    delay = min(delay * 2, RECONNECT_DELAY_MAX)
+                    continue
+                _LOGGING.debug("%s: reconnected", self.host)
+                await self._connection_state(CONNECTED)
+                await self._reconnected()
+                return
+        finally:
+            if self._reconnect_task is asyncio.current_task():
+                self._reconnect_task = None
+
+    async def _reconnected(self) -> None:
+        """called after auto_reconnect has the connection back, for subclasses to refresh state"""
 
     async def close(self) -> None:
         self._listening = False
+        reconnect, self._reconnect_task = self._reconnect_task, None
+        if reconnect and reconnect is not asyncio.current_task():
+            reconnect.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await reconnect
         if self.is_alive():
             assert self.connection
             await self.connection.close()
