@@ -229,6 +229,14 @@ tv.art().reset_brightness()
 # The value is an integer: 0 = Art, 1 = Photo
 mode = tv.art().get_art_picture_mode()
 tv.art().set_art_picture_mode(1)   # Photo
+
+# The slideshow intervals the TV offers, in minutes (art API 6.0 only)
+intervals = tv.art().get_available_slideshow_intervals()
+logging.info(intervals)   # eg ['3', '15', '60', '720', '1440', '10080']
+
+# How much room is left for uploaded photos (art API 6.0 only)
+mem = tv.art().get_myphoto_available_memory()
+logging.info(mem)   # {'available_memory_byte': 123456789, 'is_system_memory_insufficient': False}
 ```
 
 ### Power State and IP Control
