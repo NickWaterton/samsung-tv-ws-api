@@ -47,6 +47,14 @@ ART_RESPONSE_TIMEOUT = 5
 # an upload that timed out can still be added by the TV later. Its image_added is matched to it, not
 # to the next upload, for this many seconds (issues #10 and #27)
 UPLOAD_LATE_REPLY_WINDOW = 300
+# watch_power_state(): seconds between checks just after a change (or an art event), and when nothing
+# has changed for WATCH_FAST_PERIOD seconds. One check may take up to WATCH_CHECK_TIMEOUT
+WATCH_FAST_INTERVAL = 2
+WATCH_SLOW_INTERVAL = 30
+WATCH_FAST_PERIOD = 60
+WATCH_CHECK_TIMEOUT = 10
+# art events that mean the power state may have changed
+_POWER_HINT_EVENTS = ("art_mode_changed", "go_to_standby", "wakeup", "set_artmode_status")
 
 
 class _UploadWaiter:
@@ -111,6 +119,9 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
         self._slideshow_name: Optional[str] = None   # auto_rotation or slideshow, see _slideshow_request
         self._upload_waiters: List[_UploadWaiter] = []   # in upload order, see _match_image_added
         self._artmode_waiters: List[Any] = []   # (mode, future) for set_artmode
+        self._power_hint: Optional[asyncio.Event] = None   # set by art events, see watch_power_state
+        self._watch_task: Optional["asyncio.Task[None]"] = None
+        self.power_state: Optional[str] = None   # last state watch_power_state reported
         self._token_checked = False     # see _get_token_if_needed
 
     def get_token(self):
@@ -165,6 +176,9 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
     async def close(self):
         # we no longer hear art mode events, so the last state may go stale
         self.art_mode = None
+        if not self._closing_internally:
+            # the caller is done with us. Not when the circuit breaker or a reconnect drops the connection
+            self.stop_watching()
         if self.session:
             await self.session.close()
         await super().close()
@@ -279,8 +293,12 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
             "%s art service is not answering, closing the connection and pausing requests for %ds",
             self.host, self._art_cooldown,
         )
-        with contextlib.suppress(Exception):
-            await self.close()
+        self._closing_internally = True
+        try:
+            with contextlib.suppress(Exception):
+                await self.close()
+        finally:
+            self._closing_internally = False
         
     async def process_event(self, event=None, response=None):
         if event == D2D_SERVICE_MESSAGE_EVENT:
@@ -300,6 +318,9 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
             elif 'wakeup' in sub_event:
                 asyncio.create_task(self.get_artmode())
                 
+            if self._power_hint is not None and any(e in sub_event for e in _POWER_HINT_EVENTS):
+                self._power_hint.set()
+
             if sub_event in self.callbacks.keys():
                 awaitable = self.callbacks[sub_event](event, response)
                 if awaitable:
@@ -431,6 +452,89 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
             self.art_mode = power_state == ipcontrol.POWER_ART
         return power_state
         
+    def watch_power_state(
+        self,
+        callback: Callable[[str, Optional[str]], Optional[Awaitable[None]]],
+        ip_control: Optional[ipcontrol.SamsungTVAsyncIPControl] = None,
+        confirm: int = 2,
+    ) -> "asyncio.Task[None]":
+        """
+        Call callback(new_state, old_state) whenever get_power_state() changes, until stop_watching()
+        or close(). States are 'off', 'standby', 'tv', 'art' or 'on' (on, art mode unknown); the first
+        call has old_state None. Returns the background task.
+
+        Some TV's send no standby or wake events (art API 6.0, 2025 models), so this polls: every
+        WATCH_FAST_INTERVAL seconds for WATCH_FAST_PERIOD after a change, then every WATCH_SLOW_INTERVAL.
+        Art events (art_mode_changed, go_to_standby, wakeup) trigger a check straight away, and
+        auto_reconnect keeps the art channel listening for them.
+        confirm: a new state is only reported after this many checks in a row agree, so the brief
+        in between states while the TV wakes or goes to standby are not reported.
+        ip_control: optional paired SamsungTVAsyncIPControl, the most reliable source, see get_power_state()
+        """
+        self.stop_watching()
+        self._power_hint = asyncio.Event()
+        self._watch_task = asyncio.ensure_future(self._watch_power_state(callback, ip_control, max(confirm, 1)))
+        return self._watch_task
+
+    def stop_watching(self) -> None:
+        """stop watch_power_state()"""
+        if self._watch_task is not None and self._watch_task is not asyncio.current_task():
+            self._watch_task.cancel()
+        self._watch_task = None
+        self._power_hint = None
+
+    async def _check_power_state(self, ip_control: Optional[ipcontrol.SamsungTVAsyncIPControl]) -> str:
+        try:
+            return await asyncio.wait_for(self.get_power_state(ip_control), WATCH_CHECK_TIMEOUT)
+        except asyncio.TimeoutError:
+            # REST did not answer in time, the TV is off or unplugged
+            return ipcontrol.POWER_OFF
+
+    async def _watch_power_state(
+        self,
+        callback: Callable[[str, Optional[str]], Optional[Awaitable[None]]],
+        ip_control: Optional[ipcontrol.SamsungTVAsyncIPControl],
+        confirm: int,
+    ) -> None:
+        loop = asyncio.get_running_loop()
+        fast_until = loop.time() + WATCH_FAST_PERIOD
+        candidate: Optional[str] = None
+        seen = 0
+        # stop_watching() (eg from the callback) or a new watch_power_state() ends this one
+        while self._watch_task is asyncio.current_task():
+            hint = self._power_hint
+            if hint is not None:
+                hint.clear()
+            try:
+                state = await self._check_power_state(ip_control)
+            except Exception as e:
+                _LOGGING.debug("%s: power state check failed: %r", self.host, e)
+                state = None
+            if state is not None and state != self.power_state:
+                seen = seen + 1 if state == candidate else 1
+                candidate = state
+                # the first state is reported straight away, later ones once confirmed
+                if self.power_state is None or seen >= confirm:
+                    old, self.power_state = self.power_state, state
+                    candidate, seen = None, 0
+                    fast_until = loop.time() + WATCH_FAST_PERIOD
+                    try:
+                        awaitable = callback(state, old)
+                        if awaitable:
+                            await awaitable
+                    except Exception:
+                        _LOGGING.exception("Error in power state callback")
+            else:
+                candidate, seen = None, 0
+            interval = WATCH_FAST_INTERVAL if candidate or loop.time() < fast_until else WATCH_SLOW_INTERVAL
+            if hint is None or self._watch_task is not asyncio.current_task():
+                return
+            try:
+                await asyncio.wait_for(hint.wait(), interval)
+                fast_until = loop.time() + WATCH_FAST_PERIOD
+            except asyncio.TimeoutError:
+                pass
+
     async def on(self) -> bool:
         data = await self._get_device_info()
         return helper.rest_power_state(data) == 'on'

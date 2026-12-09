@@ -56,6 +56,7 @@ class SamsungTVWSAsyncConnection(connection.SamsungTVWSBaseConnection):
     auto_reconnect: bool = False
     connection_state_callback: Optional[Callable[[str], Optional[Awaitable[None]]]] = None
     _reconnect_task: Optional["asyncio.Task[None]"] = None
+    _closing_internally = False     # close() called to reconnect, not by the user
 
     async def __aenter__(self) -> "SamsungTVWSAsyncConnection":
         return self
@@ -273,8 +274,12 @@ class SamsungTVWSAsyncConnection(connection.SamsungTVWSBaseConnection):
     async def _reconnect(self) -> None:
         """drop a dead connection, open a new one, and resume listening if we were"""
         listening, callback = self._listening, self._listen_callback
-        with contextlib.suppress(Exception):
-            await self.close()
+        self._closing_internally = True
+        try:
+            with contextlib.suppress(Exception):
+                await self.close()
+        finally:
+            self._closing_internally = False
         self.connection = await self.open()
         if listening:
             await SamsungTVWSAsyncConnection.start_listening(self, callback)
