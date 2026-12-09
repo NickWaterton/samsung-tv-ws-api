@@ -236,6 +236,11 @@ tv.art().reset_brightness()
 mode = tv.art().get_art_picture_mode()
 tv.art().set_art_picture_mode(1)   # Photo
 
+# List the current matte of each artwork in a category (art API 4.3.4.0 and 6.0, not the 2021's 2.03)
+# category 'MY-C0002' is my pictures, 'MY-C0004' is favourites
+mattes = tv.art().get_content_matte_list('MY-C0002')
+logging.info(mattes)   # [{'content_id': 'MY-F0001', 'matte_id': 'shadowbox_polar', 'portrait_matte_id': 'none'}, ...]
+
 # The slideshow intervals the TV offers, in minutes (art API 6.0 only)
 intervals = tv.art().get_available_slideshow_intervals()
 logging.info(intervals)   # eg ['3', '15', '60', '720', '1440', '10080']
