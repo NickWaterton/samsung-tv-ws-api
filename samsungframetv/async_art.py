@@ -155,6 +155,11 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
             return True
         return False
             
+    async def _reconnected(self) -> None:
+        # art mode events may have been missed while the connection was down
+        with contextlib.suppress(Exception):
+            await self.get_artmode()
+
     def get_uuid(self):
         self.art_uuid = str(uuid.uuid4())
         return self.art_uuid
