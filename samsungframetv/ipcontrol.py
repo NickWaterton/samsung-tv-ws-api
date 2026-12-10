@@ -31,7 +31,7 @@ import logging
 import os
 import ssl
 import threading
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from . import exceptions
 
@@ -237,15 +237,22 @@ class SamsungTVIPControl:
         returns one of POWER_OFF, POWER_STANDBY, POWER_TV, POWER_ART
         powerControl is checked first, as the art mode flag is stale in standby
         """
+        return self.read_power_state()[0]
+
+    def read_power_state(self) -> Tuple[str, bool]:
+        """
+        get_power_state(), and True if the state is only a guess from a refused connection. A TV in
+        standby can refuse IP Control, but a 2021 Frame also refuses it for up to a minute after waking
+        """
         try:
             power = self.get_power()
         except IPControlRefusedError:
-            return POWER_STANDBY
+            return POWER_STANDBY, True
         except IPControlUnreachableError:
-            return POWER_OFF
+            return POWER_OFF, False
         if power != "powerOn":
-            return POWER_STANDBY
-        return POWER_ART if self.get_artmode() == "on" else POWER_TV
+            return POWER_STANDBY, False
+        return (POWER_ART if self.get_artmode() == "on" else POWER_TV), False
 
 
 class SamsungTVAsyncIPControl(SamsungTVIPControl):
@@ -265,6 +272,23 @@ class SamsungTVAsyncIPControl(SamsungTVIPControl):
 
     async def async_get_power_state(self) -> str:
         return await self.async_call("get_power_state")
+
+    async def async_read_power_state(self) -> Tuple[str, bool]:
+        return await self.async_call("read_power_state")
+
+
+def check_refused_standby(
+    host: str, ip_state: Optional[str], refused: bool, rest_info: Optional[Dict[str, Any]]
+) -> Optional[str]:
+    """
+    the IP Control state to pass to derive_power_state(). A refused connection reads as standby, but a
+    2021 Frame also refuses IP Control for up to a minute after waking, while REST already says on.
+    Then the guess is dropped (None) so REST and the art channel decide
+    """
+    if refused and ip_state == POWER_STANDBY and rest_info and rest_info.get("device", {}).get("PowerState", "on") == "on":
+        _LOGGING.debug("%s: IP Control refused but REST says on, asking the art channel", host)
+        return None
+    return ip_state
 
 
 def derive_power_state(

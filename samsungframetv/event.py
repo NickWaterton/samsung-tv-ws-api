@@ -24,6 +24,11 @@ MS_ERROR_EVENT = "ms.error"
 MS_VOICEAPP_HIDE_EVENT = "ms.voiceApp.hide"
 
 IGNORE_EVENTS_AT_STARTUP = (ED_EDENTV_UPDATE_EVENT, MS_VOICEAPP_HIDE_EVENT)
+# another app joining or leaving the channel can be announced before ms.channel.ready (seen on a 2021 Frame)
+IGNORE_EVENTS_BEFORE_READY = IGNORE_EVENTS_AT_STARTUP + (
+    MS_CHANNEL_CLIENT_CONNECT_EVENT,
+    MS_CHANNEL_CLIENT_DISCONNECT_EVENT,
+)
 
 
 def parse_installed_app(event: Dict[str, Any]) -> List[Dict[str, Any]]:

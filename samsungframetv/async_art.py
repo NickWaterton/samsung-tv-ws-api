@@ -25,7 +25,7 @@ from . import capabilities, exceptions, helper
 from .command import SamsungTVCommand
 from .async_connection import SamsungTVWSAsyncConnection, DEFAULT_OPEN_TIMEOUT
 from .remote import SamsungTVWS
-from .event import D2D_SERVICE_MESSAGE_EVENT, MS_CHANNEL_READY_EVENT
+from .event import D2D_SERVICE_MESSAGE_EVENT, IGNORE_EVENTS_BEFORE_READY, MS_CHANNEL_READY_EVENT
 from .async_rest import SamsungTVAsyncRest
 from .helper import get_ssl_context, is_true
 from . import ipcontrol
@@ -159,19 +159,25 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
         # Override base class to wait for MS_CHANNEL_READY_EVENT
         assert self.connection
         try:
-            data = await asyncio.wait_for(self.connection.recv(), self.timeout or DEFAULT_OPEN_TIMEOUT)
+            response = await asyncio.wait_for(self._wait_for_ready(self.connection), self.timeout or DEFAULT_OPEN_TIMEOUT)
         except asyncio.TimeoutError:
             await self.close()
             raise exceptions.ConnectionFailure("{} art channel did not send ms.channel.ready".format(self.host)) from None
-        response = helper.process_api_response(data)
-        event = response.get("event", "*")
-        self._websocket_event(event, response)
 
-        if event != MS_CHANNEL_READY_EVENT:
+        if response.get("event") != MS_CHANNEL_READY_EVENT:
             await self.close()
             raise exceptions.ConnectionFailure(response)
 
         return self.connection
+
+    async def _wait_for_ready(self, connection) -> Dict[str, Any]:
+        """the first message that is not another app joining or leaving, which should be ms.channel.ready"""
+        while True:
+            response = helper.process_api_response(await connection.recv())
+            event = response.get("event", "*")
+            self._websocket_event(event, response)
+            if event not in IGNORE_EVENTS_BEFORE_READY:
+                return response
 
     async def close(self):
         # we no longer hear art mode events, so the last state may go stale
@@ -430,14 +436,18 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
         ip_control: optional paired SamsungTVAsyncIPControl, the most reliable source
         """
         ip_state = None
+        refused = False
         if ip_control is not None:
             try:
-                ip_state = await ip_control.async_get_power_state()
-                if ip_state != ipcontrol.POWER_OFF:
+                ip_state, refused = await ip_control.async_read_power_state()
+                if ip_state != ipcontrol.POWER_OFF and not refused:
                     return self._update_art_mode(ip_state)
             except ipcontrol.IPControlError as e:
                 _LOGGING.debug("IP Control failed: %s", e)
         rest_info = await self._get_device_info() or None
+        ip_state = ipcontrol.check_refused_standby(self.host, ip_state, refused, rest_info)
+        if ip_state == ipcontrol.POWER_STANDBY:
+            return self._update_art_mode(ip_state)
         artmode = None
         if rest_info and rest_info.get("device", {}).get("PowerState", "on") in ("on", "standby"):
             artmode = await self._try_get_artmode()
@@ -483,12 +493,13 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
         self._watch_task = None
         self._power_hint = None
 
-    async def _check_power_state(self, ip_control: Optional[ipcontrol.SamsungTVAsyncIPControl]) -> str:
+    async def _check_power_state(self, ip_control: Optional[ipcontrol.SamsungTVAsyncIPControl]) -> Optional[str]:
         try:
             return await asyncio.wait_for(self.get_power_state(ip_control), WATCH_CHECK_TIMEOUT)
         except asyncio.TimeoutError:
-            # REST did not answer in time, the TV is off or unplugged
-            return ipcontrol.POWER_OFF
+            # a slow answer is not an answer: get_power_state() itself says off when the TV can't be reached
+            _LOGGING.debug("%s: power state check took more than %ss, skipped", self.host, WATCH_CHECK_TIMEOUT)
+            return None
 
     async def _watch_power_state(
         self,

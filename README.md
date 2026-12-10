@@ -307,7 +307,7 @@ ipc.set_input_source('HDMI2')       # only works when watching TV, not in art mo
 
 For asyncio use `SamsungTVAsyncIPControl` with `SamsungTVAsyncArt.get_power_state()`.
 
-Notes from testing 2021 and 2022 Frames: in standby the 2022 still answers IP Control with `powerOff` but keeps reporting art mode on, the 2021 refuses the connection. 2025 Frames report REST `PowerState: standby` while in art mode, `in_artmode()` and `get_power_state()` allow for this.
+Notes from testing 2021 and 2022 Frames: in standby the 2022 still answers IP Control with `powerOff` but keeps reporting art mode on, the 2021 refuses the connection. The 2021 also refuses IP Control for up to a minute after waking, so when IP Control refuses but REST says the TV is on, `get_power_state()` asks the art channel instead of reporting standby. `SamsungTVIPControl.read_power_state()` returns the state and whether it was only a guess from a refused connection. 2025 Frames report REST `PowerState: standby` while in art mode, `in_artmode()` and `get_power_state()` allow for this.
 
 `SamsungTVAsyncArt.art_mode` is the last art mode the art channel reported, `None` when not known (eg after the connection closes). Treat it as a hint: 2022 Frames on art API 6.0 send no `go_to_standby` or `wakeup` event, and say art mode is on while in standby. `get_power_state()` and `in_artmode()` correct it when REST or IP Control say the TV is in standby, and `in_artmode()` takes an optional `SamsungTVAsyncIPControl` like `get_power_state()`.
 
@@ -315,7 +315,7 @@ Notes from testing 2021 and 2022 Frames: in standby the 2022 still answers IP Co
 
 `SamsungTVAsyncArt.watch_power_state(callback, ip_control=None, confirm=2)` calls `callback(new_state, old_state)` whenever `get_power_state()` changes, with the same states as above. The first call has `old_state` `None`. It runs in the background until you call `stop_watching()` or `close()`, and `art.power_state` holds the last state it reported.
 
-Some TVs send no standby or wake events (art API 6.0, 2025 models), so it checks every 2 seconds for a minute after a change, then every 30 seconds (`async_art.WATCH_FAST_INTERVAL`, `WATCH_FAST_PERIOD`, `WATCH_SLOW_INTERVAL`). An art event (`art_mode_changed`, `go_to_standby`, `wakeup`) triggers a check straight away, so on TVs that send them changes show up at once. A new state is only reported once `confirm` checks in a row agree, so the brief in-between states while the TV wakes or goes to standby are skipped. A check that gets no answer within 10 seconds counts as `off`.
+Some TVs send no standby or wake events (art API 6.0, 2025 models), so it checks every 2 seconds for a minute after a change, then every 30 seconds (`async_art.WATCH_FAST_INTERVAL`, `WATCH_FAST_PERIOD`, `WATCH_SLOW_INTERVAL`). An art event (`art_mode_changed`, `go_to_standby`, `wakeup`) triggers a check straight away, so on TVs that send them changes show up at once. A new state is only reported once `confirm` checks in a row agree, so the brief in-between states while the TV wakes or goes to standby are skipped. A check that takes more than 10 seconds is skipped (`get_power_state()` itself says `off` when the TV can't be reached).
 
 ```python
 art = SamsungTVAsyncArt('192.168.xxx.xxx', port=8002, token_file='token_tv1.txt')

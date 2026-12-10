@@ -26,7 +26,7 @@ import websocket
 from . import capabilities, exceptions, helper, ipcontrol
 from .command import SamsungTVCommand
 from .connection import SamsungTVWSConnection
-from .event import D2D_SERVICE_MESSAGE_EVENT, MS_CHANNEL_READY_EVENT
+from .event import D2D_SERVICE_MESSAGE_EVENT, IGNORE_EVENTS_BEFORE_READY, MS_CHANNEL_READY_EVENT
 from .rest import SamsungTVRest
 from .helper import get_ssl_context, is_true
 
@@ -93,10 +93,13 @@ class SamsungTVArt(SamsungTVWSConnection):
 
         # Override base class to wait for MS_CHANNEL_READY_EVENT
         assert self.connection
-        data = self.connection.recv()
-        response = helper.process_api_response(data)
-        event = response.get("event", "*")
-        self._websocket_event(event, response)
+        while True:
+            # skip another app joining or leaving, which can come before ms.channel.ready
+            response = helper.process_api_response(self.connection.recv())
+            event = response.get("event", "*")
+            self._websocket_event(event, response)
+            if event not in IGNORE_EVENTS_BEFORE_READY:
+                break
 
         if event != MS_CHANNEL_READY_EVENT:
             self.close()
@@ -233,10 +236,11 @@ class SamsungTVArt(SamsungTVWSConnection):
         NOTE: set a timeout on this object, or the art channel can block when the TV is in standby
         """
         ip_state = None
+        refused = False
         if ip_control is not None:
             try:
-                ip_state = ip_control.get_power_state()
-                if ip_state != ipcontrol.POWER_OFF:
+                ip_state, refused = ip_control.read_power_state()
+                if ip_state != ipcontrol.POWER_OFF and not refused:
                     return ip_state
             except ipcontrol.IPControlError as e:
                 _LOGGING.debug("IP Control failed: %s", e)
@@ -244,6 +248,9 @@ class SamsungTVArt(SamsungTVWSConnection):
             rest_info = self._get_rest_api().rest_device_info()
         except exceptions.HttpApiError:
             rest_info = None
+        ip_state = ipcontrol.check_refused_standby(self.host, ip_state, refused, rest_info)
+        if ip_state == ipcontrol.POWER_STANDBY:
+            return ip_state
         artmode = None
         if rest_info and rest_info.get("device", {}).get("PowerState", "on") in ("on", "standby"):
             artmode = self._try_get_artmode()
