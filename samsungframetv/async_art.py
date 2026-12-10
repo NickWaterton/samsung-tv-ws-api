@@ -44,6 +44,7 @@ ART_COOLDOWN_MAX = 240
 # seconds to wait for a reply. A TV with another client on the art channel (eg openHAB or
 # Home Assistant) can take more than 2s to answer content requests
 ART_RESPONSE_TIMEOUT = 5
+D2D_CLOSE_TIMEOUT = 2   # seconds to wait for a transfer socket to close
 # an upload that timed out can still be added by the TV later. Its image_added is matched to it, not
 # to the next upload, for this many seconds (issues #10 and #27)
 UPLOAD_LATE_REPLY_WINDOW = 300
@@ -903,11 +904,17 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
         return data
  
     @staticmethod
-    async def _read_thumbnail_header(reader, writer, content_id, eof_ok=False):
+    async def _close_d2d(writer: asyncio.StreamWriter) -> None:
+        """close a thumbnail or upload transfer socket and wait (briefly) until it is closed"""
+        writer.close()
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(writer.wait_closed(), D2D_CLOSE_TIMEOUT)
+
+    @staticmethod
+    async def _read_thumbnail_header(reader, content_id, eof_ok=False):
         try:
             header_len = int.from_bytes(await reader.readexactly(4), "big")
         except asyncio.IncompleteReadError as e:
-            writer.close()
             if e.partial:
                 raise
             if eof_ok:
@@ -916,7 +923,30 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
             raise exceptions.ThumbnailUnavailableError(content_id) from e
         return json.loads(await reader.readexactly(header_len))
 
-    async def get_thumbnail_list(self, content_id_list=[]):
+    async def _read_thumbnail_stream(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, requested: List[str]
+    ) -> Dict[str, bytes]:
+        """the thumbnails get_thumbnail_list() and get_photo_filter_thumbnail_list() send, closes the socket"""
+        thumbnail_data_dict: Dict[str, bytes] = {}
+        try:
+            total_num_thumbnails = 1
+            current_thumb = -1
+            while current_thumb+1 < total_num_thumbnails:
+                # the TV leaves out items it has no thumbnail for and closes the socket early
+                header = await self._read_thumbnail_header(reader, requested, eof_ok=bool(thumbnail_data_dict))
+                if header is None:
+                    break
+                thumbnail_data_len = int(header["fileLength"])
+                current_thumb = int(header["num"])
+                total_num_thumbnails = int(header["total"])
+                filename = "{}.{}".format(header["fileID"], header["fileType"])
+                thumbnail_data_dict[filename] = await reader.readexactly(thumbnail_data_len)
+        finally:
+            await self._close_d2d(writer)
+        helper.log_missing_thumbnails(self.host, requested, thumbnail_data_dict)
+        return thumbnail_data_dict
+
+    async def get_thumbnail_list(self, content_id_list=()):
         if isinstance(content_id_list, str):
             content_id_list=[content_id_list]
         requested = list(content_id_list)
@@ -934,24 +964,9 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
         data = self._check_reply(data)
         conn_info = helper.parse_json_string(data["conn_info"], {})
         reader, writer = await self._open_d2d_connection(conn_info)
-        total_num_thumbnails = 1
-        current_thumb = -1
-        thumbnail_data_dict: Dict[str, bytes] = {}
-        while current_thumb+1 < total_num_thumbnails:
-            # the TV leaves out items it has no thumbnail for and closes the socket early
-            header = await self._read_thumbnail_header(reader, writer, requested, eof_ok=bool(thumbnail_data_dict))
-            if header is None:
-                break
-            thumbnail_data_len = int(header["fileLength"])
-            current_thumb = int(header["num"])
-            total_num_thumbnails = int(header["total"])
-            filename = "{}.{}".format(header["fileID"], header["fileType"])
-            thumbnail_data_dict[filename] = await reader.readexactly(thumbnail_data_len)
-        writer.close()
-        helper.log_missing_thumbnails(self.host, requested, thumbnail_data_dict)
-        return thumbnail_data_dict
+        return await self._read_thumbnail_stream(reader, writer, requested)
 
-    async def get_photo_filter_thumbnail_list(self, filter_id_list=[]):
+    async def get_photo_filter_thumbnail_list(self, filter_id_list=()):
         '''
         the preview thumbnails (.webp) for photo filters, as {'<filter_id>.webp': bytes}. filter_id
         values are those returned by get_photo_filter_list. Like get_thumbnail_list, the images arrive
@@ -975,23 +990,9 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
         data = self._check_reply(data)
         conn_info = helper.parse_json_string(data["conn_info"], {})
         reader, writer = await self._open_d2d_connection(conn_info)
-        total_num_thumbnails = 1
-        current_thumb = -1
-        thumbnail_data_dict: Dict[str, bytes] = {}
-        while current_thumb+1 < total_num_thumbnails:
-            header = await self._read_thumbnail_header(reader, writer, requested, eof_ok=bool(thumbnail_data_dict))
-            if header is None:
-                break
-            thumbnail_data_len = int(header["fileLength"])
-            current_thumb = int(header["num"])
-            total_num_thumbnails = int(header["total"])
-            filename = "{}.{}".format(header["fileID"], header["fileType"])
-            thumbnail_data_dict[filename] = await reader.readexactly(thumbnail_data_len)
-        writer.close()
-        helper.log_missing_thumbnails(self.host, requested, thumbnail_data_dict)
-        return thumbnail_data_dict
+        return await self._read_thumbnail_stream(reader, writer, requested)
 
-    async def get_thumbnail(self, content_id_list=[], as_dict=False):
+    async def get_thumbnail(self, content_id_list=(), as_dict=False):
         if isinstance(content_id_list, str):
             content_id_list=[content_id_list]
         if not self._thumbnail_list_only:
@@ -1028,14 +1029,14 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
             conn_info = helper.parse_json_string(data["conn_info"], {})
             reader, writer = await self._open_d2d_connection(conn_info, secured=False)
             try:
-                header = await self._read_thumbnail_header(reader, writer, content_id)
+                header = await self._read_thumbnail_header(reader, content_id)
+                thumbnail_data = await reader.readexactly(int(header["fileLength"]))
             except exceptions.ThumbnailUnavailableError:
                 if len(content_id_list) == 1:
                     raise
                 continue    # keep the others
-            thumbnail_data_len = int(header["fileLength"])
-            thumbnail_data = await reader.readexactly(thumbnail_data_len)
-            writer.close()
+            finally:
+                await self._close_d2d(writer)
             filename = "{}.{}".format(header["fileID"], header["fileType"])
             thumbnail_data_dict[filename] = thumbnail_data
         if content_id_list and not thumbnail_data_dict:
@@ -1154,14 +1155,18 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
         except Exception:
             self._upload_waiters.remove(waiter)
             raise
-        writer.write(len(header).to_bytes(4, "big"))
-        writer.write(header.encode("ascii"))
-        #writer.write(file)
-        # Send the image contents in chunks
-        async for chunk in chunker(file):
-            writer.write(chunk)
-            await writer.drain()
-        writer.close()
+        try:
+            writer.write(len(header).to_bytes(4, "big"))
+            writer.write(header.encode("ascii"))
+            # Send the image contents in chunks
+            async for chunk in chunker(file):
+                writer.write(chunk)
+                await writer.drain()
+        except BaseException:
+            self._upload_waiters.remove(waiter)
+            raise
+        finally:
+            await self._close_d2d(writer)
         data = await self._wait_for_image_added(waiter, timeout)
         return data["content_id"] if data else None
 

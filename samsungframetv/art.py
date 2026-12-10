@@ -8,6 +8,7 @@ Copyright (C) 2024,2025 Nick Waterton <n.waterton@outlook.com>
 SPDX-License-Identifier: LGPL-3.0
 """
 
+import asyncio
 import contextlib
 from datetime import datetime
 import json
@@ -263,10 +264,14 @@ class SamsungTVArt(SamsungTVWSConnection):
         art_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         # a TV that stops sending part way through must not block the caller forever
         art_socket.settimeout(max(self.timeout or 0, D2D_SOCKET_TIMEOUT))
-        if secured:
-            time.sleep(helper.D2D_SECURED_CONNECT_DELAY)
-            art_socket = get_ssl_context().wrap_socket(art_socket)
-        art_socket.connect((conn_info["ip"], int(conn_info["port"])))
+        try:
+            if secured:
+                time.sleep(helper.D2D_SECURED_CONNECT_DELAY)
+                art_socket = get_ssl_context().wrap_socket(art_socket)
+            art_socket.connect((conn_info["ip"], int(conn_info["port"])))
+        except BaseException:
+            art_socket.close()
+            raise
         return art_socket
 
     def _legacy_api(self) -> bool:
@@ -564,17 +569,49 @@ class SamsungTVArt(SamsungTVWSConnection):
         return data
 
     @staticmethod
-    def _read_thumbnail_header(art_socket, content_id, eof_ok=False):
-        header_len = art_socket.recv(4)
-        if not header_len:
-            art_socket.close()
+    def _recv_exactly(art_socket, length: int) -> bytearray:
+        """length bytes from art_socket, raises asyncio.IncompleteReadError (like the async client) if the TV closes it first"""
+        data = bytearray()
+        while len(data) < length:
+            packet = art_socket.recv(length - len(data))
+            if not packet:
+                raise asyncio.IncompleteReadError(bytes(data), length)
+            data.extend(packet)
+        return data
+
+    @classmethod
+    def _read_thumbnail_header(cls, art_socket, content_id, eof_ok=False):
+        try:
+            header_len = cls._recv_exactly(art_socket, 4)
+        except asyncio.IncompleteReadError as e:
+            if e.partial:
+                raise
             if eof_ok:
                 return None
             # the TV closed the socket without sending anything, seen for some Art Store items
-            raise exceptions.ThumbnailUnavailableError(content_id)
-        return json.loads(art_socket.recv(int.from_bytes(header_len, "big")))
+            raise exceptions.ThumbnailUnavailableError(content_id) from e
+        return json.loads(cls._recv_exactly(art_socket, int.from_bytes(header_len, "big")))
 
-    def get_thumbnail_list(self, content_id_list=[]):
+    def _read_thumbnail_stream(self, art_socket, requested: List[str]) -> Dict[str, bytearray]:
+        """the thumbnails get_thumbnail_list() and get_photo_filter_thumbnail_list() send, closes art_socket"""
+        thumbnail_data_dict: Dict[str, bytearray] = {}
+        with contextlib.closing(art_socket):
+            total_num_thumbnails = 1
+            current_thumb = -1
+            while current_thumb+1 < total_num_thumbnails:
+                # the TV leaves out items it has no thumbnail for and closes the socket early
+                header = self._read_thumbnail_header(art_socket, requested, eof_ok=bool(thumbnail_data_dict))
+                if header is None:
+                    break
+                thumbnail_data_len = int(header["fileLength"])
+                current_thumb = int(header["num"])
+                total_num_thumbnails = int(header["total"])
+                filename = "{}.{}".format(header["fileID"], header["fileType"])
+                thumbnail_data_dict[filename] = self._recv_exactly(art_socket, thumbnail_data_len)
+        helper.log_missing_thumbnails(self.host, requested, thumbnail_data_dict)
+        return thumbnail_data_dict
+
+    def get_thumbnail_list(self, content_id_list=()):
         if isinstance(content_id_list, str):
             content_id_list=[content_id_list]
         requested = list(content_id_list)
@@ -591,28 +628,9 @@ class SamsungTVArt(SamsungTVWSConnection):
         )
         data = self._check_reply(data)
         conn_info = helper.parse_json_string(data["conn_info"], {})
-        art_socket = self._open_d2d_socket(conn_info)
-        total_num_thumbnails = 1
-        current_thumb = -1
-        thumbnail_data_dict: Dict[str, bytearray] = {}
-        while current_thumb+1 < total_num_thumbnails:
-            # the TV leaves out items it has no thumbnail for and closes the socket early
-            header = self._read_thumbnail_header(art_socket, requested, eof_ok=bool(thumbnail_data_dict))
-            if header is None:
-                break
-            thumbnail_data_len = int(header["fileLength"])
-            current_thumb = int(header["num"])
-            total_num_thumbnails = int(header["total"])
-            filename = "{}.{}".format(header["fileID"], header["fileType"])
-            thumbnail_data = bytearray()
-            while len(thumbnail_data) < thumbnail_data_len:
-                packet = art_socket.recv(thumbnail_data_len - len(thumbnail_data))
-                thumbnail_data.extend(packet)
-            thumbnail_data_dict[filename]=thumbnail_data
-        helper.log_missing_thumbnails(self.host, requested, thumbnail_data_dict)
-        return thumbnail_data_dict
+        return self._read_thumbnail_stream(self._open_d2d_socket(conn_info), requested)
 
-    def get_photo_filter_thumbnail_list(self, filter_id_list=[]):
+    def get_photo_filter_thumbnail_list(self, filter_id_list=()):
         '''
         the preview thumbnails (.webp) for photo filters, as {'<filter_id>.webp': bytes}. filter_id
         values are those returned by get_photo_filter_list. Like get_thumbnail_list, the images arrive
@@ -635,27 +653,9 @@ class SamsungTVArt(SamsungTVWSConnection):
         )
         data = self._check_reply(data)
         conn_info = helper.parse_json_string(data["conn_info"], {})
-        art_socket = self._open_d2d_socket(conn_info)
-        total_num_thumbnails = 1
-        current_thumb = -1
-        thumbnail_data_dict: Dict[str, bytearray] = {}
-        while current_thumb+1 < total_num_thumbnails:
-            header = self._read_thumbnail_header(art_socket, requested, eof_ok=bool(thumbnail_data_dict))
-            if header is None:
-                break
-            thumbnail_data_len = int(header["fileLength"])
-            current_thumb = int(header["num"])
-            total_num_thumbnails = int(header["total"])
-            filename = "{}.{}".format(header["fileID"], header["fileType"])
-            thumbnail_data = bytearray()
-            while len(thumbnail_data) < thumbnail_data_len:
-                packet = art_socket.recv(thumbnail_data_len - len(thumbnail_data))
-                thumbnail_data.extend(packet)
-            thumbnail_data_dict[filename]=thumbnail_data
-        helper.log_missing_thumbnails(self.host, requested, thumbnail_data_dict)
-        return thumbnail_data_dict
+        return self._read_thumbnail_stream(self._open_d2d_socket(conn_info), requested)
 
-    def get_thumbnail(self, content_id_list=[], as_dict=False):
+    def get_thumbnail(self, content_id_list=(), as_dict=False):
         if isinstance(content_id_list, str):
             content_id_list=[content_id_list]
         self._legacy_api()   # reads the art api version
@@ -684,19 +684,14 @@ class SamsungTVArt(SamsungTVWSConnection):
                 continue
             conn_info = helper.parse_json_string(data["conn_info"], {})
 
-            art_socket = self._open_d2d_socket(conn_info, secured=False)
-            try:
-                header = self._read_thumbnail_header(art_socket, content_id)
-            except exceptions.ThumbnailUnavailableError:
-                if len(content_id_list) == 1:
-                    raise
-                continue    # keep the others
-
-            thumbnail_data_len = int(header["fileLength"])
-            thumbnail_data = bytearray()
-            while len(thumbnail_data) < thumbnail_data_len:
-                packet = art_socket.recv(thumbnail_data_len - len(thumbnail_data))
-                thumbnail_data.extend(packet)
+            with contextlib.closing(self._open_d2d_socket(conn_info, secured=False)) as art_socket:
+                try:
+                    header = self._read_thumbnail_header(art_socket, content_id)
+                except exceptions.ThumbnailUnavailableError:
+                    if len(content_id_list) == 1:
+                        raise
+                    continue    # keep the others
+                thumbnail_data = self._recv_exactly(art_socket, int(header["fileLength"]))
             filename = "{}.{}".format(header["fileID"], header["fileType"])
             thumbnail_data_dict[filename] = thumbnail_data
 
@@ -810,13 +805,12 @@ class SamsungTVArt(SamsungTVWSConnection):
             }
         )
 
-        art_socket = self._open_d2d_socket(conn_info)
-        art_socket.send(len(header).to_bytes(4, "big"))
-        art_socket.send(header.encode("ascii"))
-        #art_socket.send(file)
-        # Send the image contents in chunks
-        for chunk in chunker(file):
-            art_socket.send(chunk)
+        with contextlib.closing(self._open_d2d_socket(conn_info)) as art_socket:
+            art_socket.sendall(len(header).to_bytes(4, "big"))
+            art_socket.sendall(header.encode("ascii"))
+            # Send the image contents in chunks
+            for chunk in chunker(file):
+                art_socket.sendall(chunk)
         # art API 2.03 (2021) sends the upload's id with image_added, 4.3.4.0 (2022) sends none
         try:
             data = self.wait_for_response("image_added", upload_id, or_no_id=True, timeout=timeout)
