@@ -25,23 +25,56 @@ BUILT_AT_RUN_TIME = {
     "get_brightness_sensor_setting": ["get_artmode_settings"],
     "get_motion_sensitivity": ["get_artmode_settings"],
     "get_motion_timer": ["get_artmode_settings"],
-    "get_brightness": ["get_artmode_settings"],
-    "get_color_temperature": ["get_artmode_settings"],
+    "get_brightness": ["get_artmode_settings", "get_brightness"],
+    "get_color_temperature": ["get_artmode_settings", "get_color_temperature"],
 }
 HEADINGS = {capabilities.TIER_2: "2.03 (2021)", capabilities.TIER_4: "4.3.4.0 (2022 ROM)", capabilities.TIER_6: "6.0 (2022 now)"}
 
 
+def _constants(node: ast.AST, known: Set[str]) -> Set[str]:
+    return {n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and n.value in known}
+
+
+def _command_requests(known: Set[str]) -> Dict[str, Set[str]]:
+    """the requests each shared command in art_commands.py sends, following yield from other commands"""
+    tree = ast.parse((ROOT / "samsungframetv" / "art_commands.py").read_text(encoding="utf-8"))
+    functions = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+    calls = {
+        name: {c.func.id for c in ast.walk(f) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id in functions}
+        for name, f in functions.items()
+    }
+    # helpers that send a request named by their caller (eg simple(client, 'get_device_info')) add nothing
+    found = {name: _constants(f, known) for name, f in functions.items()}
+    # every command may first read the art API version, that is not worth listing against each method
+    for name in calls:
+        if name != "get_capabilities":
+            calls[name] -= {"legacy_api", "get_api_version"}
+    changed = True
+    while changed:
+        changed = False
+        for name, called in calls.items():
+            for other in called:
+                if not found[other] <= found[name]:
+                    found[name] |= found[other]
+                    changed = True
+    return found
+
+
 def methods_by_request(path: Path, known: Set[str]) -> Dict[str, List[str]]:
-    """the public methods of a client that name each art request"""
+    """the public methods of a client that send each art request, directly or through art_commands"""
+    commands = _command_requests(known)
     found: Dict[str, Set[str]] = {}
     for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
         if isinstance(node, ast.ClassDef):
             for method in node.body:
                 if not isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)) or method.name.startswith("_"):
                     continue
+                requests = _constants(method, known)
                 for inner in ast.walk(method):
-                    if isinstance(inner, ast.Constant) and inner.value in known:
-                        found.setdefault(inner.value, set()).add(method.name)
+                    if isinstance(inner, ast.Attribute) and isinstance(inner.value, ast.Name) and inner.value.id == "art_commands":
+                        requests |= commands.get(inner.attr, set())
+                for request in requests:
+                    found.setdefault(request, set()).add(method.name)
     return {request: sorted(names) for request, names in found.items()}
 
 
