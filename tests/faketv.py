@@ -154,6 +154,9 @@ class FakeTV:
         if name == "set_artmode_status":
             self.art_mode = request.get("value", self.art_mode)
             return {"event": "set_artmode_status", "value": self.art_mode}
+        if name == "get_thumbnail_list" and self.legacy_ids:
+            # 2.03 hands it to the get_thumbnail handler, which finds no content_id (seen on a 2021 Frame)
+            return self._error(name, request, "-1")
         if name in ("get_thumbnail", "get_thumbnail_list"):
             return {"event": name, "conn_info": json.dumps(await self._serve_thumbnails())}
         if name == "send_image":

@@ -452,6 +452,12 @@ class SamsungTVArt(SamsungTVWSConnection):
         if isinstance(content_id_list, str):
             content_id_list=[content_id_list]
         requested = list(content_id_list)
+        self._legacy_api()   # reads the art api version
+        version = getattr(self, "_api_version", None)
+        if version is not None and not helper.uses_thumbnail_list(version):
+            # art API 2.03 sends get_thumbnail_list to its get_thumbnail handler, which only reads content_id,
+            # so it fails with error -1 for every item: ask for them one by one instead
+            return self.get_thumbnail(requested, as_dict=True)
         data = self._send_art_request(
             {
                 "request": "get_thumbnail_list",

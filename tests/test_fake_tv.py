@@ -279,3 +279,31 @@ async def test_sync_thumbnail_list(tv_2022: FakeTV) -> None:
             art.close()
 
     assert await asyncio.to_thread(run) == {"SAM-S0397.jpg": bytearray(b"\xff\xd8one")}
+
+
+@pytest.mark.asyncio
+async def test_2021_thumbnail_list_is_fetched_one_by_one(tv_2021: FakeTV) -> None:
+    """art API 2.03 fails every get_thumbnail_list (error -1), so the library uses get_thumbnail"""
+    tv_2021.thumbnails = [("MY_F0020", b"\xff\xd8one")]
+    art = client(tv_2021)
+    try:
+        assert await art.get_thumbnail_list(["MY_F0020"]) == {"MY_F0020.jpg": b"\xff\xd8one"}
+        sent = [r["request"] for r in tv_2021.received]
+        assert "get_thumbnail" in sent and "get_thumbnail_list" not in sent
+    finally:
+        await art.close()
+
+
+@pytest.mark.asyncio
+async def test_2021_sync_thumbnail_list_is_fetched_one_by_one(tv_2021: FakeTV) -> None:
+    tv_2021.thumbnails = [("MY_F0020", b"\xff\xd8one")]
+    art = sync_client(tv_2021)
+
+    def run() -> dict:
+        try:
+            return art.get_thumbnail_list(["MY_F0020"])
+        finally:
+            art.close()
+
+    assert await asyncio.to_thread(run) == {"MY_F0020.jpg": bytearray(b"\xff\xd8one")}
+    assert "get_thumbnail_list" not in [r["request"] for r in tv_2021.received]
