@@ -3,7 +3,7 @@
 Releases of `samsungframetv` and `samsungframetv-compat` (always released together, with the same version).
 Each release is also tagged on GitHub. `samsungframetv/version.py` keeps the same notes in short form.
 
-## Unreleased
+## 4.4.0 (unreleased)
 
 Reliability work, see `docs/power-state.md` for how the power state is worked out.
 
@@ -14,6 +14,13 @@ Reliability work, see `docs/power-state.md` for how the power state is worked ou
 - `SamsungTVAsyncArt.watch_power_state()` reports power state changes, polling on TVs that send no standby or wake events (#70).
 - Art API capability tables (`samsungframetv/capabilities.py`, `get_capabilities()`). Requests the TV's art API doesn't have raise `ArtNotSupportedError` without being sent (#71).
 - `get_power_state()` asks the art channel when IP Control refuses but REST says the TV is on (a 2021 Frame after waking). A slow watch check is skipped instead of read as off. `clientConnect` and `clientDisconnect` before `ms.channel.ready` are ignored (#72).
+- `watch_power_state(trust_events=True)`: a state that agrees with the TV's own event (`go_to_standby`, `art_mode_changed` on, `wakeup` with IP Control) is reported at once instead of after `confirm` checks (#74).
+- `exceptions.SamsungTVError` is the base of every library error. `exceptions.TimeoutError` is renamed `SamsungTVTimeoutError` (the old name still works). New `ArtTimeoutError` and `ArtUnavailableError`, and `exceptions.set_strict_errors()` to raise them without the legacy `AssertionError` base, as 5.0 will (#75).
+- Sync thumbnail reads no longer spin forever when the TV closes the transfer socket part way, sync uploads use `sendall()`, and transfer sockets are always closed (#76).
+- Docs: `docs/support-matrix.md`, `docs/power-state.md` and this changelog (#77).
+- A fake TV for the tests that replays reports recorded on real TVs (#78).
+- The art requests are written once in `samsungframetv/art_commands.py` and shared by the sync and async clients (#79).
+- `get_thumbnail_list()` fetches each thumbnail with `get_thumbnail` on art API 2.03, which answers every `get_thumbnail_list` with error -1. Art Store items with no thumbnail are explained: they are not in the TV's thumbnail cache right now (#80).
 
 ## 4.3.0 (2026-12-09)
 

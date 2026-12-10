@@ -57,11 +57,12 @@ The art websocket can also drop while the TV is in standby (the 2021 drops it wi
 
 ## watch_power_state()
 
-`SamsungTVAsyncArt.watch_power_state(callback, ip_control=None, confirm=2)` puts all of this together:
+`SamsungTVAsyncArt.watch_power_state(callback, ip_control=None, confirm=2, trust_events=True)` puts all of this together:
 
 - It calls `get_power_state()` every 2 seconds for a minute after a change, then every 30 seconds.
 - Any of the events above triggers a check straight away.
 - A new state is only reported once `confirm` checks in a row agree. This skips the in-between states while a TV wakes or goes to standby.
+- With `trust_events`, a state that agrees with the event that triggered the check is reported at once: `go_to_standby` and standby, `art_mode_changed` on and art, and `wakeup` with an on state when IP Control is given. `art_mode_changed` off still waits for `confirm`, because 6.0 also sends it on the way to standby.
 - A check that takes more than 10 seconds is skipped rather than read as `off`.
 
 Typical delays seen on a 2021 and a 2022 Frame:
@@ -69,7 +70,7 @@ Typical delays seen on a 2021 and a 2022 Frame:
 | Situation                                          | Delay      |
 | -------------------------------------------------- | ---------- |
 | IP Control answering                               | 0.4 to 1.4 s |
-| IP Control refusing, art channel only              | 3 to 5 s   |
+| IP Control refusing, art channel only              | 3 to 5 s (under 1 s when an event agrees, #74) |
 | Wake while the art websocket was down (2021)       | about 4 s after the TV is reachable |
 | 6.0 (no events), between polls                     | up to 2 s, or 30 s once things have been quiet for a minute |
 

@@ -50,5 +50,12 @@
 #               async art client, art API capability tables (capabilities.py, get_capabilities(), unsupported requests
 #               raise ArtNotSupportedError without being sent), get_power_state() asks the art channel when IP Control
 #               refuses but REST says on (2021 after waking), clientConnect/clientDisconnect ignored before ms.channel.ready
+#               watch_power_state(trust_events=True) reports a state at once when it agrees with the TV's event,
+#               exceptions.SamsungTVError base class, exceptions.TimeoutError renamed SamsungTVTimeoutError (old name kept),
+#               ArtTimeoutError/ArtUnavailableError and exceptions.set_strict_errors() (no AssertionError, as 5.0 will be),
+#               sync thumbnail reads no longer spin when the TV closes the socket part way, sync upload uses sendall(),
+#               transfer sockets always closed, art requests shared between the sync and async clients (art_commands.py),
+#               get_thumbnail_list() fetches one by one on art API 2.03 (which fails every get_thumbnail_list),
+#               docs/support-matrix.md, docs/power-state.md, CHANGELOG.md, a fake TV for the tests (tests/faketv.py)
 
 __version__ = '4.4.0'
