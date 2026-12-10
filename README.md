@@ -43,6 +43,8 @@ cd samsung-tv-ws-api
 pip install --editable .
 ```
 
+Release notes are in [CHANGELOG.md](CHANGELOG.md).
+
 ### Upgrading from samsungtvws
 
 The package was renamed from `samsungtvws` to `samsungframetv` in version 4.0.0. The API is unchanged, so new code only needs the new import:
@@ -311,6 +313,8 @@ Notes from testing 2021 and 2022 Frames: in standby the 2022 still answers IP Co
 
 `SamsungTVAsyncArt.art_mode` is the last art mode the art channel reported, `None` when not known (eg after the connection closes). Treat it as a hint: 2022 Frames on art API 6.0 send no `go_to_standby` or `wakeup` event, and say art mode is on while in standby. `get_power_state()` and `in_artmode()` correct it when REST or IP Control say the TV is in standby, and `in_artmode()` takes an optional `SamsungTVAsyncIPControl` like `get_power_state()`.
 
+[docs/power-state.md](docs/power-state.md) explains how the sources are combined, and the TV quirks behind each step.
+
 #### Watching the power state (async)
 
 `SamsungTVAsyncArt.watch_power_state(callback, ip_control=None, confirm=2)` calls `callback(new_state, old_state)` whenever `get_power_state()` changes, with the same states as above. The first call has `old_state` `None`. It runs in the background until you call `stop_watching()` or `close()`, and `art.power_state` holds the last state it reported.
@@ -428,6 +432,8 @@ The slideshow request was called `auto_rotation` up to art API 2.03 and renamed 
 - 6.0 adds `get_available_slideshow_intervals` and `get_myphoto_available_memory`, and drops `buy_content`, the free trial and the ambient and routine requests. It also stops sending `go_to_standby` and `wakeup`.
 
 A 2021 Frame answers a request it doesn't know with error -9, but 2022 and later Frames don't answer at all, so the request times out. Once the art API version is known (after `get_api_version()`, which the library calls when it needs to), a request that version doesn't have raises `ArtNotSupportedError` straight away, without being sent. Set `art.check_capabilities = False` to send it anyway. Versions with no table (0.97 and 1.07 on 2017 and 2018 Frames, or a future version) are not checked.
+
+[docs/support-matrix.md](docs/support-matrix.md) lists every art request with the methods that send it and the art API versions that accept it.
 
 `get_capabilities()` returns an `ArtCapabilities` for the TV: `tier`, `requests`, `supports(request)`, `sends_power_events`, and the `get_device_info` flags (`brightness_sensor`, `motion_sensor`, `color_tone`, `myshelf`, `art_effect`, each `None` if the TV doesn't say).
 
