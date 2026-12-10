@@ -167,19 +167,19 @@ async def test_async_slideshow_name_falls_back_without_waiting() -> None:
 @pytest.mark.asyncio
 async def test_async_get_capabilities_reads_once() -> None:
     tv = async_tv(None)
-    tv.get_api_version = AsyncMock(side_effect=lambda: setattr(tv, "_api_version", "2.03"))  # type: ignore[method-assign]
-    tv.get_device_info = AsyncMock(return_value={"support_myshelf": "TRUE"})  # type: ignore[method-assign]
+    replies = {"api_version": {"version": "2.03"}, "get_device_info": {"support_myshelf": "TRUE"}}
+    tv._send_art_request = AsyncMock(side_effect=lambda data, **kwargs: replies[data["request"]])  # type: ignore[method-assign]
     caps = await tv.get_capabilities()
     assert caps.tier == TIER_2 and caps.myshelf is True
     assert await tv.get_capabilities() is caps
-    tv.get_device_info.assert_awaited_once()
+    assert [c.args[0]["request"] for c in tv._send_art_request.await_args_list] == ["api_version", "get_device_info"]
 
 
 @pytest.mark.asyncio
 async def test_async_get_capabilities_without_device_info() -> None:
     """2017/2018 Frames have no get_device_info"""
     tv = async_tv("0.97")
-    tv.get_device_info = AsyncMock(  # type: ignore[method-assign]
+    tv._send_art_request = AsyncMock(  # type: ignore[method-assign]
         side_effect=exceptions.art_error(-9, "get_device_info")
     )
     caps = await tv.get_capabilities()
@@ -198,6 +198,6 @@ def test_sync_unsupported_request_is_not_sent() -> None:
 def test_sync_get_capabilities() -> None:
     tv = SamsungTVArt("127.0.0.1", port=8002, token="token")
     tv._api_version = "6.0.0.0"
-    tv.get_device_info = Mock(return_value={"art_effect_support": "FALSE"})  # type: ignore[method-assign]
+    tv._send_art_request = Mock(return_value={"art_effect_support": "FALSE"})  # type: ignore[method-assign]
     caps = tv.get_capabilities()
     assert caps.tier == TIER_6 and caps.art_effect is False

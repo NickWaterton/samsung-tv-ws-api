@@ -177,3 +177,65 @@ async def test_stop_watching_from_the_callback() -> None:
     task = tv._watch_task
     await asyncio.wait_for(task, 5)
     assert tv.power_state == "art"
+
+
+async def event_then_one_check(
+    event: dict, new_state: str, ip_control: Any = None, trust_events: bool = True, start: str = "art"
+) -> List[Tuple[str, Optional[str]]]:
+    """Watch with slow polling: first state start, then an art event and exactly one more check giving new_state"""
+    tv = art_tv()
+    reported: List[Tuple[str, Optional[str]]] = []
+    state = start
+    checks = 0
+    checked = [asyncio.Event(), asyncio.Event()]
+
+    async def get_power_state(ip_control: Any = None) -> str:
+        nonlocal checks
+        checks += 1
+        checked[min(checks, 2) - 1].set()
+        return state
+
+    tv.get_power_state = get_power_state  # type: ignore[method-assign]
+    tv.get_artmode = AsyncMock(return_value="off")  # type: ignore[method-assign]   # asked on wakeup
+    with patch.object(async_art, "WATCH_FAST_INTERVAL", 1000), patch.object(async_art, "WATCH_SLOW_INTERVAL", 1000):
+        tv.watch_power_state(
+            lambda new, old: reported.append((new, old)), ip_control=ip_control, trust_events=trust_events
+        )
+        await asyncio.wait_for(checked[0].wait(), 5)
+        state = new_state
+        await tv.process_event("d2d_service_message", {"data": json.dumps(event)})
+        await asyncio.wait_for(checked[1].wait(), 5)
+        for _ in range(3):   # let the check be handled
+            await asyncio.wait_for(asyncio.shield(asyncio.ensure_future(asyncio.sleep(0.01))), 5)
+    tv.stop_watching()
+    return reported
+
+
+@pytest.mark.asyncio
+async def test_standby_event_agreeing_with_the_check_is_reported_at_once() -> None:
+    reported = await event_then_one_check({"event": "go_to_standby"}, "standby")
+    assert reported == [("art", None), ("standby", "art")]
+
+
+@pytest.mark.asyncio
+async def test_art_on_event_agreeing_with_the_check_is_reported_at_once() -> None:
+    reported = await event_then_one_check({"event": "art_mode_changed", "status": "on"}, "art", start="tv")
+    assert reported == [("tv", None), ("art", "tv")]
+    reported = await event_then_one_check({"event": "art_mode_changed", "status": "off"}, "tv")
+    assert reported == [("art", None)]   # art off also comes on the way to standby on 6.0: confirm it
+    reported = await event_then_one_check({"event": "go_to_standby"}, "tv")
+    assert reported == [("art", None)]   # disagrees: confirm it
+
+
+@pytest.mark.asyncio
+async def test_wakeup_is_only_trusted_with_ip_control() -> None:
+    reported = await event_then_one_check({"event": "wakeup"}, "tv")
+    assert reported == [("art", None)]
+    reported = await event_then_one_check({"event": "wakeup"}, "tv", ip_control=object())
+    assert reported == [("art", None), ("tv", "art")]
+
+
+@pytest.mark.asyncio
+async def test_trust_events_off_waits_for_confirm() -> None:
+    reported = await event_then_one_check({"event": "go_to_standby"}, "standby", trust_events=False)
+    assert reported == [("art", None)]

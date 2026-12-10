@@ -43,6 +43,8 @@ cd samsung-tv-ws-api
 pip install --editable .
 ```
 
+Release notes are in [CHANGELOG.md](CHANGELOG.md).
+
 ### Upgrading from samsungtvws
 
 The package was renamed from `samsungtvws` to `samsungframetv` in version 4.0.0. The API is unchanged, so new code only needs the new import:
@@ -145,9 +147,27 @@ Older Frames (2017 and 2018, art API below 2, eg `0.97` or `1.07`) handle upload
 
 If the TV rejects the connection with `ms.channel.timeOut`, the library raises `ChannelTimeoutError` (a `ConnectionFailure`). This usually means the token is missing, or belongs to another TV, so use a separate token file for each TV.
 
-With the sync `SamsungTVArt`, an art request waits up to 5 seconds in all for its reply (`art.ART_RESPONSE_TIMEOUT`), or for the connection `timeout` if that is longer, even if the TV sends other messages meanwhile or no `timeout` was set. If no reply arrives it raises `ArtRequestTimeoutError` (also an `exceptions.TimeoutError` and an `AssertionError`, so older handlers still catch it). `upload()` waits up to 30 seconds (`timeout`) for the TV to confirm, and returns `None` if it doesn't. Thumbnail and upload transfer sockets give up after 10 seconds without data.
+With the sync `SamsungTVArt`, an art request waits up to 5 seconds in all for its reply (`art.ART_RESPONSE_TIMEOUT`), or for the connection `timeout` if that is longer, even if the TV sends other messages meanwhile or no `timeout` was set. If no reply arrives it raises `ArtRequestTimeoutError` (an `exceptions.ArtTimeoutError`, and also an `AssertionError` so older handlers still catch it, see "Errors" below). `upload()` waits up to 30 seconds (`timeout`) for the TV to confirm, and returns `None` if it doesn't. Thumbnail and upload transfer sockets give up after 10 seconds without data.
 
 If you use and like this library for art mode, [Buy me a coffee](https://paypal.me/NWaterton).
+
+#### Errors
+
+Every error the library raises is an `exceptions.SamsungTVError`, so one `except` catches them all. `exceptions.TimeoutError` is now called `SamsungTVTimeoutError`, so it no longer hides Python's own `TimeoutError`; the old name still works.
+
+An art request that gets no answer raises `ArtTimeoutError`, and `ArtUnavailableError` (a subclass) while the art service is paused. For now they are raised as `ArtRequestTimeoutError` and `ArtServiceUnavailableError`, which are also `AssertionError`s because these calls always raised one. 5.0 will drop the `AssertionError`. To get the 5.0 behaviour now, for new code or to check old code no longer relies on `AssertionError`, call `exceptions.set_strict_errors()` once at startup (it applies to the whole process):
+
+```python
+from samsungframetv import exceptions
+
+exceptions.set_strict_errors()
+try:
+    await tv.get_current()
+except exceptions.ArtTimeoutError:
+    ...  # no answer, or the art service is paused (ArtUnavailableError)
+except exceptions.ArtError as e:
+    ...  # the TV refused the request, see the codes below
+```
 
 #### Art error codes
 
@@ -311,11 +331,13 @@ Notes from testing 2021 and 2022 Frames: in standby the 2022 still answers IP Co
 
 `SamsungTVAsyncArt.art_mode` is the last art mode the art channel reported, `None` when not known (eg after the connection closes). Treat it as a hint: 2022 Frames on art API 6.0 send no `go_to_standby` or `wakeup` event, and say art mode is on while in standby. `get_power_state()` and `in_artmode()` correct it when REST or IP Control say the TV is in standby, and `in_artmode()` takes an optional `SamsungTVAsyncIPControl` like `get_power_state()`.
 
+[docs/power-state.md](docs/power-state.md) explains how the sources are combined, and the TV quirks behind each step.
+
 #### Watching the power state (async)
 
-`SamsungTVAsyncArt.watch_power_state(callback, ip_control=None, confirm=2)` calls `callback(new_state, old_state)` whenever `get_power_state()` changes, with the same states as above. The first call has `old_state` `None`. It runs in the background until you call `stop_watching()` or `close()`, and `art.power_state` holds the last state it reported.
+`SamsungTVAsyncArt.watch_power_state(callback, ip_control=None, confirm=2, trust_events=True)` calls `callback(new_state, old_state)` whenever `get_power_state()` changes, with the same states as above. The first call has `old_state` `None`. It runs in the background until you call `stop_watching()` or `close()`, and `art.power_state` holds the last state it reported.
 
-Some TVs send no standby or wake events (art API 6.0, 2025 models), so it checks every 2 seconds for a minute after a change, then every 30 seconds (`async_art.WATCH_FAST_INTERVAL`, `WATCH_FAST_PERIOD`, `WATCH_SLOW_INTERVAL`). An art event (`art_mode_changed`, `go_to_standby`, `wakeup`) triggers a check straight away, so on TVs that send them changes show up at once. A new state is only reported once `confirm` checks in a row agree, so the brief in-between states while the TV wakes or goes to standby are skipped. A check that takes more than 10 seconds is skipped (`get_power_state()` itself says `off` when the TV can't be reached).
+Some TVs send no standby or wake events (art API 6.0, 2025 models), so it checks every 2 seconds for a minute after a change, then every 30 seconds (`async_art.WATCH_FAST_INTERVAL`, `WATCH_FAST_PERIOD`, `WATCH_SLOW_INTERVAL`). An art event (`art_mode_changed`, `go_to_standby`, `wakeup`) triggers a check straight away, so on TVs that send them changes show up at once. A new state is only reported once `confirm` checks in a row agree, so the brief in-between states while the TV wakes or goes to standby are skipped. With `trust_events`, a state that agrees with the art event that triggered the check is reported at once: `go_to_standby` and standby, `art_mode_changed` on and art, and `wakeup` with any on state when `ip_control` is given. `art_mode_changed` off still waits for `confirm`, because art API 6.0 also sends it on the way to standby. A check that takes more than 10 seconds is skipped (`get_power_state()` itself says `off` when the TV can't be reached).
 
 ```python
 art = SamsungTVAsyncArt('192.168.xxx.xxx', port=8002, token_file='token_tv1.txt')
@@ -369,7 +391,7 @@ await art.start_listening()
 ```
 - Art requests wait up to 5 seconds for the TV to answer (`async_art.ART_RESPONSE_TIMEOUT`), and are sent without the remote's key press delay. A TV with another client on the art channel, such as openHAB or Home Assistant, can take more than 2 seconds to answer content requests.
 - `upload()` waits up to 30 seconds (`timeout`) for the TV to confirm the upload, and returns `None` if it doesn't. The TV may still add the image later. Its confirmation is then matched to that upload, not taken as the answer to the next one, so the next upload gets the right `content_id` (issues #10 and #27). Check `available()` before uploading the same file again.
-- The art service can stop answering while the TV is otherwise fine (seen on 2022 Frames). After 3 art requests in a row get no answer, `SamsungTVAsyncArt` closes the connection, and for the next 30 seconds art requests raise `ArtServiceUnavailableError` straight away instead of waiting. If the TV still doesn't answer after that, the pause doubles each time, up to 4 minutes. An art request that gets no answer raises `ArtRequestTimeoutError`, and `ArtServiceUnavailableError` is a subclass of it. Both are also `AssertionError`s (what these calls raised before), so existing `except AssertionError` handlers still catch them, but new code should catch `exceptions.ArtRequestTimeoutError`.
+- The art service can stop answering while the TV is otherwise fine (seen on 2022 Frames). After 3 art requests in a row get no answer, `SamsungTVAsyncArt` closes the connection, and for the next 30 seconds art requests raise `ArtServiceUnavailableError` straight away instead of waiting. If the TV still doesn't answer after that, the pause doubles each time, up to 4 minutes. An art request that gets no answer raises `ArtRequestTimeoutError`, and `ArtServiceUnavailableError` is a subclass of it. Both are also `AssertionError`s (what these calls raised before), so existing `except AssertionError` handlers still catch them, but new code should catch `exceptions.ArtTimeoutError` (and `ArtUnavailableError` for the paused case), see "Errors".
 
 ```python
 from samsungframetv.exceptions import ArtServiceUnavailableError
@@ -415,7 +437,7 @@ Samsung changes the art API between model years and firmware, and I only own a 2
 | 2025 Frame (LS03F) | Reports REST `PowerState: standby` in art mode, which `in_artmode()` and `get_power_state()` allow for (issue #33). Long press of `KEY_POWER` does not power off (issue #29), use IP Control `power_off()`. Not tested here. |
 | Other TVs with art mode (eg S95H) | Report `FrameTVSupport: false`, so `supported()` asks the art channel instead (issue #34). Not tested here. |
 
-Art Store thumbnails: for some Art Store items (`SAM-...`) the TV accepts the thumbnail request and then closes the transfer socket without sending anything, even for the art on screen. The same item fails every time on one TV and can work on another (on our 2021 Frame 71 of 120 store items failed, on the 2022 Frame 7 of 97). We don't know why yet. When you ask for several items, `get_thumbnail()` and `get_thumbnail_list()` return the thumbnails that arrived and log the missing ones. When none arrive, or you asked for one item, they raise `exceptions.ThumbnailUnavailableError`, which is also an `asyncio.IncompleteReadError` (what they raised before), so skip the item or show a placeholder.
+Art Store thumbnails: for some Art Store items (`SAM-...`) the TV accepts the thumbnail request and then closes the transfer socket without sending anything, even for the art on screen. The cause is the TV's thumbnail cache: the decompiled 2021 art app sends the small thumbnail file named in its catalog without checking the file is there, and those files live in a download cache the TV clears by itself. So which items fail changes over time: on our 2021 Frame 91 of 110 store items failed in December 2026 and 50 had changed result since October, while the 2022 Frame failed only 1 of 76 (an 8K image). The catalog database does not show which files are cached, so the library can't know beforehand. Treat it as "not on the TV right now", not as an error to retry. On art API 2.03 (2021) `get_thumbnail_list` fails for every item, so `get_thumbnail_list()` asks for each thumbnail with `get_thumbnail` there. When you ask for several items, `get_thumbnail()` and `get_thumbnail_list()` return the thumbnails that arrived and log the missing ones. When none arrive, or you asked for one item, they raise `exceptions.ThumbnailUnavailableError`, which is also an `asyncio.IncompleteReadError` (what they raised before), so skip the item or show a placeholder.
 
 The slideshow request was called `auto_rotation` up to art API 2.03 and renamed `slideshow` in 4.3.4.0. `get_slideshow_status()` and `get_auto_rotation_status()` (and the `set_` calls) are the same, and send whichever name the TV answers.
 
@@ -428,6 +450,8 @@ The slideshow request was called `auto_rotation` up to art API 2.03 and renamed 
 - 6.0 adds `get_available_slideshow_intervals` and `get_myphoto_available_memory`, and drops `buy_content`, the free trial and the ambient and routine requests. It also stops sending `go_to_standby` and `wakeup`.
 
 A 2021 Frame answers a request it doesn't know with error -9, but 2022 and later Frames don't answer at all, so the request times out. Once the art API version is known (after `get_api_version()`, which the library calls when it needs to), a request that version doesn't have raises `ArtNotSupportedError` straight away, without being sent. Set `art.check_capabilities = False` to send it anyway. Versions with no table (0.97 and 1.07 on 2017 and 2018 Frames, or a future version) are not checked.
+
+[docs/support-matrix.md](docs/support-matrix.md) lists every art request with the methods that send it and the art API versions that accept it.
 
 `get_capabilities()` returns an `ArtCapabilities` for the TV: `tier`, `requests`, `supports(request)`, `sends_power_events`, and the `get_device_info` flags (`brightness_sensor`, `motion_sensor`, `color_tone`, `myshelf`, `art_effect`, each `None` if the TV doesn't say).
 
@@ -453,7 +477,7 @@ If uploads are a problem, add `--upload some_picture.jpg`. It uploads that pictu
 
 If art mode or standby is not detected right, add `--watch 60` and turn the TV off and on with the remote while it listens. The report then lists the events the TV sent by itself (eg `go_to_standby`, `art_mode_changed`).
 
-Reports are saved in `tests/fixtures/devices/`, and the tests replay them, so a change that would break your model is caught before release.
+Reports are saved in `tests/fixtures/devices/`, and the tests replay them, so a change that would break your model is caught before release. `tests/faketv.py` also serves them from a fake TV over real sockets (art websocket, REST and the thumbnail and upload transfer sockets), so connection drops, reconnects, events and transfers are tested against the replies your TV actually sent.
 
 ## License
 
