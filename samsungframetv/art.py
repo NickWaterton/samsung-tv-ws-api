@@ -24,7 +24,7 @@ import uuid
 import requests
 import websocket
 
-from . import capabilities, exceptions, helper, ipcontrol
+from . import art_commands, capabilities, exceptions, helper, ipcontrol
 from .command import SamsungTVCommand
 from .connection import SamsungTVWSConnection
 from .event import D2D_SERVICE_MESSAGE_EVENT, IGNORE_EVENTS_BEFORE_READY, MS_CHANNEL_READY_EVENT
@@ -182,10 +182,25 @@ class SamsungTVArt(SamsungTVWSConnection):
             raise self._art_timeout_error()
         return data
 
+    def _run(self, command: "art_commands.Command[_T]") -> _T:
+        """run a shared art command (art_commands.py), sending each request it yields"""
+        reply: Optional[Dict[str, Any]] = None
+        error: Optional[BaseException] = None
+        while True:
+            try:
+                request = command.throw(error) if error is not None else command.send(reply)
+            except StopIteration as done:
+                return done.value  # type: ignore[no-any-return]
+            try:
+                reply, error = self._send_art_request(request.data, **request.kwargs()), None
+            except Exception as e:
+                reply, error = None, e
+
     def _send_art_request(
         self,
         request_data: Dict[str, Any],
         wait_for_event: Optional[str] = None,
+        timeout: Optional[float] = None,
     ) -> Optional[Dict[str, Any]]:
         self._check_supported(request_data.get("request"))
         if not request_data.get("id"):
@@ -194,7 +209,7 @@ class SamsungTVArt(SamsungTVWSConnection):
         self._last_art_request = request_data.get("request")
         # no key press delay, the reply is what we wait for
         self.send_command(ArtChannelEmitCommand.art_app_request(request_data), key_press_delay=0)
-        return self.wait_for_response(wait_for_event, request_data["id"])
+        return self.wait_for_response(wait_for_event, request_data["id"], timeout=timeout)
 
     def _check_supported(self, request: Optional[str]) -> None:
         """
@@ -276,96 +291,29 @@ class SamsungTVArt(SamsungTVWSConnection):
 
     def _legacy_api(self) -> bool:
         """2017/2018 Frames (art API below 2) upload and send thumbnails in one websocket message"""
-        if getattr(self, "_api_version", None) is None:
-            try:
-                self._api_version = self.get_api_version()
-            except Exception as e:
-                _LOGGING.debug("could not get art api version: %s", e)
-                return False
-        return helper.is_legacy_art_api(self._api_version)
+        return self._run(art_commands.legacy_api(self))
 
     def get_api_version(self):
-        try:
-            data = self._send_art_request(
-                #new api, throws ResponseError on old tv's
-                {"request": "api_version"}
-            )
-        except exceptions.ResponseError:
-            data = self._send_art_request(
-                #old api produces no response on new TV's
-                {"request": "get_api_version"}
-            )
-        data = self._check_reply(data)
-        self._api_version = data["version"]
-        return data["version"]
+        return self._run(art_commands.get_api_version(self))
 
     def get_capabilities(self, refresh: bool = False) -> capabilities.ArtCapabilities:
         """
         what this TV's art app can do: the requests its art API version accepts, and the get_device_info
         flags (sensors, My Shelf and so on). Read once and kept, refresh=True reads it again
         """
-        cached = getattr(self, "_capabilities", None)
-        if cached is not None and not refresh:
-            return cached
-        if refresh or getattr(self, "_api_version", None) is None:
-            self.get_api_version()
-        try:
-            device_info = self.get_device_info()
-        except (exceptions.ResponseError, exceptions.TimeoutError) as e:
-            # 2017/2018 Frames have no get_device_info
-            _LOGGING.debug("no art device info: %s", e)
-            device_info = {}
-        self._capabilities = capabilities.ArtCapabilities(self._api_version, device_info)
-        return self._capabilities
+        return self._run(art_commands.get_capabilities(self, refresh))
 
     def get_device_info(self):
-        data = self._send_art_request(
-            {"request": "get_device_info"}
-        )
-        data = self._check_reply(data)
-        return data
+        return self._run(art_commands.simple(self, "get_device_info"))
 
-    def available(self, category=None):
-        data = self._send_art_request(
-            {"request": "get_content_list", "category": category}
-        )
-        data = self._check_reply(data)
-        return [ v for v in helper.parse_json_string(data["content_list"], []) if v["category_id"] == category] if category else helper.parse_json_string(data["content_list"], [])
+    def available(self, category=None, timeout=None):
+        return self._run(art_commands.available(self, category, timeout))
 
     def get_current(self):
-        data = self._send_art_request(
-            {"request": "get_current_artwork"}
-        )
-        data = self._check_reply(data)
-        return data
+        return self._run(art_commands.simple(self, "get_current_artwork"))
 
     def set_favourite(self, content_id, status="on"):
-        status = "on" if is_true(status) else "off"
-        data = self._send_art_request(
-            {   "request": "change_favorite",
-                "content_id": content_id,
-                "status": status},
-            wait_for_event="favorite_changed"
-        )
-        data = self._check_reply(data)
-        return data
-
-    def _artmode_settings_one_by_one(self, setting=''):
-        """the get_artmode_settings list, from the requests art API 2.03 has for each setting"""
-        items = []
-        for item in helper.ART_SETTINGS_REQUESTED_ONE_BY_ONE:
-            if setting and item != setting:
-                continue
-            try:
-                data = self._send_art_request({"request": "get_{}".format(item)})
-            except exceptions.ResponseError as e:
-                _LOGGING.debug("get_%s: %s", item, e)
-                continue
-            if data:
-                # brightness_sensor_setting sends its value as status
-                values = dict(data, value=data["status"]) if "value" not in data and "status" in data else data
-                items.append(dict({"item": item}, **{k: values[k] for k in ("value", "min", "max", "valid_values") if k in values}))
-        return items
+        return self._run(art_commands.set_favourite(self, content_id, status))
 
     def get_artmode_settings(self, setting=''):
         '''
@@ -374,54 +322,10 @@ class SamsungTVArt(SamsungTVWSConnection):
         art API 4.3.4.0 (2022) added get_artmode_settings, earlier versions (2.03) return error -9, so the
         list is built from get_brightness and get_color_temperature, which they answer
         '''
-        self._legacy_api()   # reads the art api version
-        if not helper.has_artmode_settings(getattr(self, "_api_version", None)):
-            items = self._artmode_settings_one_by_one(setting)
-            items = self._check_reply(items)
-            return next(iter(item for item in items if item['item'] == setting), items)
-        try:
-            data = self._send_art_request(
-                {"request": "get_artmode_settings"}
-            )
-        except exceptions.ResponseError:
-            items = self._artmode_settings_one_by_one(setting)
-            if not items:
-                raise
-            return next(iter(item for item in items if item['item'] == setting), items)
-        data = self._check_reply(data)
-        if 'data' in data.keys():
-            data = helper.parse_json_string(data["data"], {})
-            return next(iter(item for item in data if item['item'] == setting), data)
-        return data
-
-    def _slideshow_request(self, action, fields=None):
-        """
-        get or set the slideshow. Art API 2.03 (2021) calls it auto_rotation and 4.3.4.0 (2022) renamed it
-        slideshow, each TV fails the other name (error -9 or no answer), so send the name that works
-        """
-        if self._slideshow_name is None:
-            self._legacy_api()   # reads the art api version
-            self._slideshow_name = helper.slideshow_name(getattr(self, "_api_version", None))
-        error = None
-        for name in (self._slideshow_name, "slideshow" if self._slideshow_name == "auto_rotation" else "auto_rotation"):
-            try:
-                data = self._send_art_request(dict({"request": "{}_{}_status".format(action, name)}, **(fields or {})))
-            except exceptions.ResponseError as e:
-                data, error = None, e
-            if data:
-                self._slideshow_name = name
-                return data
-        if error:
-            raise error
-        raise exceptions.art_timeout_error("{} did not answer {}_slideshow_status".format(self.host, action))
-
-    @staticmethod
-    def _slideshow_fields(duration, type, category):
-        return {"value": str(duration) if duration > 0 else "off", "category_id": "MY-C000{}".format(category),
-                "type": "shuffleslideshow" if type else "slideshow"}
+        return self._run(art_commands.get_artmode_settings(self, setting))
 
     def get_auto_rotation_status(self):
-        return self._slideshow_request("get")
+        return self._run(art_commands.get_slideshow_status(self))
 
     def set_auto_rotation_status(self, duration=0, type=True, category=2):
         '''
@@ -429,10 +333,10 @@ class SamsungTVArt(SamsungTVWSConnection):
         slide show type can be "slideshow" or "shuffleslideshow", set True for shuffleslideshow
         category is 'MY-C0004' or 'MY-C0002' where 4 is favourites, 2 is my pictures, and 8 is store
         '''
-        return self._slideshow_request("set", self._slideshow_fields(duration, type, category))
+        return self._run(art_commands.set_slideshow_status(self, duration, type, category))
 
     def get_slideshow_status(self):
-        return self._slideshow_request("get")
+        return self._run(art_commands.get_slideshow_status(self))
 
     def set_slideshow_status(self, duration=0, type=True, category=2):
         '''
@@ -440,7 +344,7 @@ class SamsungTVArt(SamsungTVWSConnection):
         slide show type can be "slideshow" or "shuffleslideshow", set True for shuffleslideshow
         category is 'MY-C0004' or 'MY-C0002' where 4 is favourites, 2 is my pictures, and 8 is store
         '''
-        return self._slideshow_request("set", self._slideshow_fields(duration, type, category))
+        return self._run(art_commands.set_slideshow_status(self, duration, type, category))
 
     def get_available_slideshow_intervals(self):
         '''
@@ -448,52 +352,24 @@ class SamsungTVArt(SamsungTVWSConnection):
         ['3', '15', '60', '720', '1440', '10080']). The set depends on the TV's flash size and
         whether an art-mode time limit is enabled. Art API 6.0 only.
         '''
-        data = self._send_art_request(
-            {"request": "get_available_slideshow_intervals"}
-        )
-        data = self._check_reply(data)
-        return helper.parse_json_string(data["slideshow_interval"], [])
+        return self._run(art_commands.get_available_slideshow_intervals(self))
 
     def get_myphoto_available_memory(self):
         '''
         the storage left for uploaded photos, as {'available_memory_byte': int (bytes),
         'is_system_memory_insufficient': bool}. Art API 6.0 only.
         '''
-        data = self._send_art_request(
-            {"request": "get_myphoto_available_memory"}
-        )
-        data = self._check_reply(data)
-        return {k: data[k] for k in ("available_memory_byte", "is_system_memory_insufficient") if k in data}
+        return self._run(art_commands.get_myphoto_available_memory(self))
 
     def get_brightness(self):
-        # art API 4.3.4.0 (2022) only answers get_artmode_settings, earlier versions return error -9 for it
-        self._legacy_api()   # reads the art api version
-        data = None
-        if helper.has_artmode_settings(getattr(self, "_api_version", None)):
-            with contextlib.suppress(exceptions.ResponseError):
-                data = self.get_artmode_settings('brightness')
-        if not data:
-            data = self._send_art_request(
-                {"request": "get_brightness"}
-            )
-        data = self._check_reply(data)
-        return data['value']
+        return (self._run(art_commands.get_setting(self, "brightness")))["value"]
 
     def set_brightness(self, value):
-        # "0" to "10"
-        data = self._send_art_request(
-            {"request": "set_brightness", "value": value}
-        )
-        data = self._check_reply(data)
-        return data
+        return self._run(art_commands.set_value(self, "set_brightness", value))
 
     def reset_brightness(self):
         '''reset art-mode brightness to its default, returns the brightness after the reset'''
-        data = self._send_art_request(
-            {"request": "reset_brightness"}
-        )
-        data = self._check_reply(data)
-        return data.get("brightness_value")
+        return self._run(art_commands.reset_brightness(self))
 
     ART_PICTURE_MODE_ART = 0
     ART_PICTURE_MODE_PHOTO = 1
@@ -504,11 +380,7 @@ class SamsungTVArt(SamsungTVWSConnection):
         ScreenManagerAmbientScreenPictureType enum, which also has -1 = Invalid). A failed read also
         returns 0, so 0 does not strictly prove the read worked. Newer art API only (4.3.4.0 and 6.0).
         '''
-        data = self._send_art_request(
-            {"request": "get_art_picture_mode"}
-        )
-        data = self._check_reply(data)
-        return data.get("art_picture_mode", 0)
+        return self._run(art_commands.get_art_picture_mode(self))
 
     def set_art_picture_mode(self, mode):
         '''
@@ -516,57 +388,22 @@ class SamsungTVArt(SamsungTVWSConnection):
         rejected). Newer art API only (4.3.4.0 and 6.0). While the TV's picture-setting mode is
         active the value is stored and applied later, but the TV still replies success.
         '''
-        data = self._send_art_request(
-            {"request": "set_art_picture_mode", "art_picture_mode": mode}
-        )
-        data = self._check_reply(data)
-        return data
+        return self._run(art_commands.set_art_picture_mode(self, mode))
 
     def get_color_temperature(self):
-        # art API 4.3.4.0 (2022) only answers get_artmode_settings, earlier versions return error -9 for it
-        self._legacy_api()   # reads the art api version
-        data = None
-        if helper.has_artmode_settings(getattr(self, "_api_version", None)):
-            with contextlib.suppress(exceptions.ResponseError):
-                data = self.get_artmode_settings('color_temperature')
-        if not data:
-            data = self._send_art_request(
-                {"request": "get_color_temperature"}
-            )
-        data = self._check_reply(data)
-        return data['value']
+        return (self._run(art_commands.get_setting(self, "color_temperature")))["value"]
 
     def set_color_temperature(self, value):
-        # "-5" to "5"
-        data = self._send_art_request(
-            {"request": "set_color_temperature", "value": value}
-        )
-        data = self._check_reply(data)
-        return data
+        return self._run(art_commands.set_value(self, "set_color_temperature", value))
 
     def set_brightness_sensor_setting(self, value):
-        value = "on" if is_true(value) else "off"
-        data = self._send_art_request(
-            {"request": "set_brightness_sensor_setting", "value": value}
-        )
-        data = self._check_reply(data)
-        return data
+        return self._run(art_commands.set_value(self, "set_brightness_sensor_setting", "on" if is_true(value) else "off"))
 
     def set_motion_timer(self, value):
-        # "off", "5", "15", "30", "60", "120","240" 
-        data = self._send_art_request(
-            {"request": "set_motion_timer", "value": value}
-        )
-        data = self._check_reply(data)
-        return data
+        return self._run(art_commands.set_value(self, "set_motion_timer", value))
 
     def set_motion_sensitivity(self, value):
-        # "1" to "3"
-        data = self._send_art_request(
-            {"request": "set_motion_sensitivity", "value": value}
-        )
-        data = self._check_reply(data)
-        return data
+        return self._run(art_commands.set_value(self, "set_motion_sensitivity", value))
 
     @staticmethod
     def _recv_exactly(art_socket, length: int) -> bytearray:
@@ -843,34 +680,14 @@ class SamsungTVArt(SamsungTVWSConnection):
         return self.delete_list([content_id])
 
     def delete_list(self, content_ids):
-        content_id_list = []
-        for item in content_ids:
-            content_id_list.append({"content_id": item})
-
-        data = self._send_art_request(
-            {"request": "delete_image_list", "content_id_list": content_id_list}
-        )
-        data = self._check_reply(data)
-        return content_id_list == helper.parse_json_string(data["content_id_list"], [])
+        data = self._check_reply(self._run(art_commands.delete_list(content_ids)))
+        return [{"content_id": item} for item in content_ids] == helper.parse_json_string(data["content_id_list"], [])
 
     def select_image(self, content_id, category=None, show=True):
-        self._send_art_request(
-            {
-                "request": "select_image",
-                "category_id": category,
-                "content_id": content_id,
-                "show": show,
-            }
-        )
+        self._run(art_commands.select_image(content_id, category, show))
 
     def get_artmode(self):
-        data = self._send_art_request(
-            {
-                "request": "get_artmode_status",
-            }
-        )
-        data = self._check_reply(data)
-        return data["value"]
+        return self._run(art_commands.get_artmode(self))
 
     def set_artmode(self, mode, ip_control: Optional[ipcontrol.SamsungTVIPControl] = None) -> bool:
         """
@@ -916,34 +733,16 @@ class SamsungTVArt(SamsungTVWSConnection):
             return False
 
     def get_rotation(self):
-        data = self._send_art_request(
-            {"request": "get_current_rotation"}
-        )
-        data = self._check_reply(data)
-        return data.get("current_rotation_status",0)
+        return self._run(art_commands.get_rotation(self))
 
     def get_photo_filter_list(self):
-        data = self._send_art_request(
-            {"request": "get_photo_filter_list"}
-        )
-        data = self._check_reply(data)
-        return helper.parse_json_string(data["filter_list"], [])
+        return self._run(art_commands.get_photo_filter_list(self))
 
     def set_photo_filter(self, content_id, filter_id):
-        self._send_art_request(
-            {
-                "request": "set_photo_filter",
-                "content_id": content_id,
-                "filter_id": filter_id,
-            }
-        )
+        self._run(art_commands.set_photo_filter(content_id, filter_id))
 
     def get_matte_list(self, include_colour=False):
-        data = self._send_art_request(
-            {"request": "get_matte_list"}
-        )
-        data = self._check_reply(data)
-        return helper.parse_matte_list(data, include_colour)
+        return self._run(art_commands.get_matte_list(self, include_colour))
 
     def get_content_matte_list(self, category_id, sub_category_id=None):
         '''
@@ -952,23 +751,11 @@ class SamsungTVArt(SamsungTVWSConnection):
         my pictures, 'MY-C0004' for favourites); sub_category_id narrows it where the TV uses sub
         categories. Newer art API only (4.3.4.0 and 6.0); the 2021 (2.03) does not have it.
         '''
-        art_request = {"request": "get_content_matte_list", "category_id": category_id}
-        if sub_category_id:
-            art_request["sub_category_id"] = sub_category_id
-        data = self._send_art_request(art_request)
-        data = self._check_reply(data)
-        return helper.parse_json_string(data["content_matte_list"], [])
+        return self._run(art_commands.get_content_matte_list(self, category_id, sub_category_id))
 
     def change_matte(self, content_id, matte_id=None, portrait_matte=None):
         '''
         matte is name_color eg flexible_polar or none
         NOTE: Not all mattes can be set for all image sizes!
         '''
-        art_request = {
-                        "request": "change_matte",
-                        "content_id": content_id,
-                        "matte_id": matte_id or 'none',
-                      }
-        if portrait_matte:
-            art_request["portrait_matte_id"] = portrait_matte
-        self._send_art_request(art_request)
+        self._run(art_commands.change_matte(content_id, matte_id, portrait_matte))
