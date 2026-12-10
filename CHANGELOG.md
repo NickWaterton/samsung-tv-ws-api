@@ -3,7 +3,7 @@
 Releases of `samsungframetv` and `samsungframetv-compat` (always released together, with the same version).
 Each release is also tagged on GitHub. `samsungframetv/version.py` keeps the same notes in short form.
 
-## 4.4.0 (unreleased)
+## 4.4.0 (2026-12-10)
 
 Reliability work, see `docs/power-state.md` for how the power state is worked out.
 
