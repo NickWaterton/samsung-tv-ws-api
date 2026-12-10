@@ -453,7 +453,7 @@ If uploads are a problem, add `--upload some_picture.jpg`. It uploads that pictu
 
 If art mode or standby is not detected right, add `--watch 60` and turn the TV off and on with the remote while it listens. The report then lists the events the TV sent by itself (eg `go_to_standby`, `art_mode_changed`).
 
-Reports are saved in `tests/fixtures/devices/`, and the tests replay them, so a change that would break your model is caught before release.
+Reports are saved in `tests/fixtures/devices/`, and the tests replay them, so a change that would break your model is caught before release. `tests/faketv.py` also serves them from a fake TV over real sockets (art websocket, REST and the thumbnail and upload transfer sockets), so connection drops, reconnects, events and transfers are tested against the replies your TV actually sent.
 
 ## License
 
