@@ -43,7 +43,12 @@
 #               get_photo_filter_thumbnail_list() downloads the photo filter previews (photo filter ids are case sensitive,
 #               eg 'Ink', 'Wash')
 
-# unreleased - SamsungTVAsyncArt() no longer makes blocking REST and websocket calls in its constructor, the 2024+ token
-#               check runs in open() instead
+# version 4.4.0 N Waterton December 2026 - reliability: SamsungTVAsyncArt() no longer makes blocking REST and websocket calls in
+#               its constructor (the 2024+ token check runs in open()), sync art requests have an overall deadline and
+#               upload() takes a timeout, opt-in auto_reconnect and connection_state_callback on the async clients,
+#               TV error codes decoded into ArtError subclasses (exceptions.ArtErrorCode), watch_power_state() on the
+#               async art client, art API capability tables (capabilities.py, get_capabilities(), unsupported requests
+#               raise ArtNotSupportedError without being sent), get_power_state() asks the art channel when IP Control
+#               refuses but REST says on (2021 after waking), clientConnect/clientDisconnect ignored before ms.channel.ready
 
-__version__ = '4.3.0'
+__version__ = '4.4.0'
