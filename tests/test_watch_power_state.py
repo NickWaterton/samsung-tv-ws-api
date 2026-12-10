@@ -71,22 +71,29 @@ async def test_confirm_one_reports_every_change() -> None:
 
 
 @pytest.mark.asyncio
-async def test_no_answer_in_time_is_off() -> None:
+async def test_slow_check_is_skipped_not_off() -> None:
+    """a check that takes too long is no answer, it used to be reported as off (seen live on a 2021 Frame)"""
     tv = art_tv()
     reported: List[Tuple[str, Optional[str]]] = []
-    got = asyncio.Event()
+    calls = 0
+    done = asyncio.Event()
 
-    async def hang(ip_control: Any = None) -> str:
-        await asyncio.Event().wait()
-        return "art"
+    async def get_power_state(ip_control: Any = None) -> str:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return "standby"
+        if calls < 4:
+            await asyncio.Event().wait()   # too slow
+        done.set()
+        return "standby"
 
-    tv.get_power_state = hang  # type: ignore[method-assign]
+    tv.get_power_state = get_power_state  # type: ignore[method-assign]
     with patch.object(async_art, "WATCH_CHECK_TIMEOUT", 0.01):
-        tv.watch_power_state(lambda new, old: reported.append((new, old)) or got.set())
-        await asyncio.wait_for(got.wait(), 5)
+        tv.watch_power_state(lambda new, old: reported.append((new, old)))
+        await asyncio.wait_for(done.wait(), 5)
     tv.stop_watching()
-    assert reported == [("off", None)]
-    assert tv.power_state == "off"
+    assert reported == [("standby", None)]
 
 
 @pytest.mark.asyncio
