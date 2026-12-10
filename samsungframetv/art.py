@@ -144,7 +144,7 @@ class SamsungTVArt(SamsungTVWSConnection):
     def wait_for_response(self, wait_for_event, request_uuid=None, or_no_id=False, timeout: Optional[float] = None):
         """
         or_no_id also accepts a message without an id, eg image_added from art API 4.3.4.0.
-        Raises ArtRequestTimeoutError if the reply has not arrived within timeout seconds (default
+        Raises ArtTimeoutError if the reply has not arrived within timeout seconds (default
         ART_RESPONSE_TIMEOUT, or the connection timeout if longer), however many other messages arrive
         """
         deadline = time.monotonic() + self._response_timeout(timeout)
@@ -154,7 +154,7 @@ class SamsungTVArt(SamsungTVWSConnection):
                 raise self._art_timeout_error()
             try:
                 data = self.get_websocket_message(timeout=remaining)
-            except exceptions.ArtRequestTimeoutError:
+            except exceptions.ArtTimeoutError:
                 raise
             except exceptions.TimeoutError as e:
                 raise self._art_timeout_error() from e
@@ -170,13 +170,13 @@ class SamsungTVArt(SamsungTVWSConnection):
                     return data
         return None
 
-    def _art_timeout_error(self) -> exceptions.ArtRequestTimeoutError:
-        return exceptions.ArtRequestTimeoutError(
+    def _art_timeout_error(self) -> exceptions.ArtTimeoutError:
+        return exceptions.art_timeout_error(
             "{} did not answer the art request {}".format(self.host, getattr(self, "_last_art_request", None))
         )
 
     def _check_reply(self, data: Optional[_T]) -> _T:
-        """raise ArtRequestTimeoutError when an art request got no answer (used to be a bare assert)"""
+        """raise an ArtTimeoutError when an art request got no answer (used to be a bare assert)"""
         if not data:
             raise self._art_timeout_error()
         return data
@@ -408,7 +408,7 @@ class SamsungTVArt(SamsungTVWSConnection):
                 return data
         if error:
             raise error
-        raise exceptions.ArtRequestTimeoutError("{} did not answer {}_slideshow_status".format(self.host, action))
+        raise exceptions.art_timeout_error("{} did not answer {}_slideshow_status".format(self.host, action))
 
     @staticmethod
     def _slideshow_fields(duration, type, category):
@@ -820,7 +820,7 @@ class SamsungTVArt(SamsungTVWSConnection):
         # art API 2.03 (2021) sends the upload's id with image_added, 4.3.4.0 (2022) sends none
         try:
             data = self.wait_for_response("image_added", upload_id, or_no_id=True, timeout=timeout)
-        except exceptions.ArtRequestTimeoutError:
+        except exceptions.ArtTimeoutError:
             _LOGGING.warning("%s did not confirm the upload within %ss, it may still be added", self.host, timeout)
             return None
         return data["content_id"] if data else None
@@ -840,7 +840,7 @@ class SamsungTVArt(SamsungTVWSConnection):
         self.connection.send_binary(helper.binary_send_image(request, data))
         try:
             response = self.wait_for_response("image_added", upload_id, timeout=timeout)
-        except exceptions.ArtRequestTimeoutError:
+        except exceptions.ArtTimeoutError:
             _LOGGING.warning("%s did not confirm the upload within %ss, it may still be added", self.host, timeout)
             return None
         return response["content_id"] if response else None

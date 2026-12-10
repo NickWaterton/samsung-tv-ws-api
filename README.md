@@ -145,9 +145,27 @@ Older Frames (2017 and 2018, art API below 2, eg `0.97` or `1.07`) handle upload
 
 If the TV rejects the connection with `ms.channel.timeOut`, the library raises `ChannelTimeoutError` (a `ConnectionFailure`). This usually means the token is missing, or belongs to another TV, so use a separate token file for each TV.
 
-With the sync `SamsungTVArt`, an art request waits up to 5 seconds in all for its reply (`art.ART_RESPONSE_TIMEOUT`), or for the connection `timeout` if that is longer, even if the TV sends other messages meanwhile or no `timeout` was set. If no reply arrives it raises `ArtRequestTimeoutError` (also an `exceptions.TimeoutError` and an `AssertionError`, so older handlers still catch it). `upload()` waits up to 30 seconds (`timeout`) for the TV to confirm, and returns `None` if it doesn't. Thumbnail and upload transfer sockets give up after 10 seconds without data.
+With the sync `SamsungTVArt`, an art request waits up to 5 seconds in all for its reply (`art.ART_RESPONSE_TIMEOUT`), or for the connection `timeout` if that is longer, even if the TV sends other messages meanwhile or no `timeout` was set. If no reply arrives it raises `ArtRequestTimeoutError` (an `exceptions.ArtTimeoutError`, and also an `AssertionError` so older handlers still catch it, see "Errors" below). `upload()` waits up to 30 seconds (`timeout`) for the TV to confirm, and returns `None` if it doesn't. Thumbnail and upload transfer sockets give up after 10 seconds without data.
 
 If you use and like this library for art mode, [Buy me a coffee](https://paypal.me/NWaterton).
+
+#### Errors
+
+Every error the library raises is an `exceptions.SamsungTVError`, so one `except` catches them all. `exceptions.TimeoutError` is now called `SamsungTVTimeoutError`, so it no longer hides Python's own `TimeoutError`; the old name still works.
+
+An art request that gets no answer raises `ArtTimeoutError`, and `ArtUnavailableError` (a subclass) while the art service is paused. For now they are raised as `ArtRequestTimeoutError` and `ArtServiceUnavailableError`, which are also `AssertionError`s because these calls always raised one. 5.0 will drop the `AssertionError`. To get the 5.0 behaviour now, for new code or to check old code no longer relies on `AssertionError`, call `exceptions.set_strict_errors()` once at startup (it applies to the whole process):
+
+```python
+from samsungframetv import exceptions
+
+exceptions.set_strict_errors()
+try:
+    await tv.get_current()
+except exceptions.ArtTimeoutError:
+    ...  # no answer, or the art service is paused (ArtUnavailableError)
+except exceptions.ArtError as e:
+    ...  # the TV refused the request, see the codes below
+```
 
 #### Art error codes
 
@@ -369,7 +387,7 @@ await art.start_listening()
 ```
 - Art requests wait up to 5 seconds for the TV to answer (`async_art.ART_RESPONSE_TIMEOUT`), and are sent without the remote's key press delay. A TV with another client on the art channel, such as openHAB or Home Assistant, can take more than 2 seconds to answer content requests.
 - `upload()` waits up to 30 seconds (`timeout`) for the TV to confirm the upload, and returns `None` if it doesn't. The TV may still add the image later. Its confirmation is then matched to that upload, not taken as the answer to the next one, so the next upload gets the right `content_id` (issues #10 and #27). Check `available()` before uploading the same file again.
-- The art service can stop answering while the TV is otherwise fine (seen on 2022 Frames). After 3 art requests in a row get no answer, `SamsungTVAsyncArt` closes the connection, and for the next 30 seconds art requests raise `ArtServiceUnavailableError` straight away instead of waiting. If the TV still doesn't answer after that, the pause doubles each time, up to 4 minutes. An art request that gets no answer raises `ArtRequestTimeoutError`, and `ArtServiceUnavailableError` is a subclass of it. Both are also `AssertionError`s (what these calls raised before), so existing `except AssertionError` handlers still catch them, but new code should catch `exceptions.ArtRequestTimeoutError`.
+- The art service can stop answering while the TV is otherwise fine (seen on 2022 Frames). After 3 art requests in a row get no answer, `SamsungTVAsyncArt` closes the connection, and for the next 30 seconds art requests raise `ArtServiceUnavailableError` straight away instead of waiting. If the TV still doesn't answer after that, the pause doubles each time, up to 4 minutes. An art request that gets no answer raises `ArtRequestTimeoutError`, and `ArtServiceUnavailableError` is a subclass of it. Both are also `AssertionError`s (what these calls raised before), so existing `except AssertionError` handlers still catch them, but new code should catch `exceptions.ArtTimeoutError` (and `ArtUnavailableError` for the paused case), see "Errors".
 
 ```python
 from samsungframetv.exceptions import ArtServiceUnavailableError

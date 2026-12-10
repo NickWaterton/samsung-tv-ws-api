@@ -11,7 +11,13 @@ from enum import IntEnum
 from typing import Any, Dict, Optional, Type
 
 
-class ConnectionFailure(Exception):
+class SamsungTVError(Exception):
+    """Base class of every error this library raises, catch it to handle them all in one place."""
+
+    pass
+
+
+class ConnectionFailure(SamsungTVError):
     """Error during connection."""
 
     pass
@@ -33,7 +39,7 @@ class ChannelTimeoutError(ConnectionFailure):
     pass
 
 
-class ResponseError(Exception):
+class ResponseError(SamsungTVError):
     """Error in response."""
 
     pass
@@ -174,36 +180,94 @@ def art_error(
     return _ART_ERROR_CLASSES.get(number, ArtError)(number, request, request_id, request_data)
 
 
-class HttpApiError(Exception):
+class HttpApiError(SamsungTVError):
     """Error using HTTP API."""
 
     pass
 
 
-class MessageError(Exception):
+class MessageError(SamsungTVError):
     """Error from ms.error event."""
 
     pass
     
-class TimeoutError(Exception):
-    """Websocket time out."""
+
+
+class SamsungTVTimeoutError(SamsungTVError):
+    """Websocket time out.
+
+    Was called TimeoutError, which hid the builtin of that name; exceptions.TimeoutError is kept as
+    an alias of this class.
+    """
 
     pass
 
 
-class ArtRequestTimeoutError(TimeoutError, AssertionError):
+TimeoutError = SamsungTVTimeoutError  # noqa: A001   # old name, kept for existing code
+
+
+class ArtTimeoutError(SamsungTVTimeoutError):
     """The TV did not answer an art request in time.
 
-    Also an AssertionError, because art calls that got no answer have always raised one.
+    What new code should catch. Raised as ArtRequestTimeoutError (also an AssertionError) unless
+    set_strict_errors() was called.
     """
 
     pass
 
 
-class ArtServiceUnavailableError(ArtRequestTimeoutError):
+class ArtUnavailableError(ArtTimeoutError):
     """The art service stopped answering, requests fail fast until it recovers.
 
-    Also an AssertionError, because art calls that got no answer have always raised one.
+    Raised as ArtServiceUnavailableError (also an AssertionError) unless set_strict_errors() was called.
     """
 
     pass
+
+
+class ArtRequestTimeoutError(ArtTimeoutError, AssertionError):
+    """The TV did not answer an art request in time.
+
+    Also an AssertionError, because art calls that got no answer have always raised one. That goes
+    in 5.0: catch ArtTimeoutError instead.
+    """
+
+    pass
+
+
+class ArtServiceUnavailableError(ArtUnavailableError, ArtRequestTimeoutError):
+    """The art service stopped answering, requests fail fast until it recovers.
+
+    Also an AssertionError, because art calls that got no answer have always raised one. That goes
+    in 5.0: catch ArtUnavailableError (or ArtTimeoutError) instead.
+    """
+
+    pass
+
+
+_strict_errors = False
+
+
+def set_strict_errors(strict: bool = True) -> None:
+    """
+    Raise the 5.0 errors now: art time outs raise ArtTimeoutError and ArtUnavailableError, which are
+    not AssertionErrors. For new code, or to check that old code no longer relies on AssertionError.
+    Applies to the whole process.
+    """
+    global _strict_errors
+    _strict_errors = strict
+
+
+def strict_errors() -> bool:
+    """True after set_strict_errors()"""
+    return _strict_errors
+
+
+def art_timeout_error(message: str) -> ArtTimeoutError:
+    """the error for an art request that got no answer, see set_strict_errors()"""
+    return ArtTimeoutError(message) if _strict_errors else ArtRequestTimeoutError(message)
+
+
+def art_unavailable_error(message: str) -> ArtUnavailableError:
+    """the error for an art request while the art service is paused, see set_strict_errors()"""
+    return ArtUnavailableError(message) if _strict_errors else ArtServiceUnavailableError(message)
