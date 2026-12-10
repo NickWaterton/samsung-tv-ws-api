@@ -196,7 +196,7 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
         if await super().start_listening(self.process_event):
             try:
                 await self.get_artmode()
-            except AssertionError:
+            except (exceptions.SamsungTVError, AssertionError):
                 pass
             return True
         return False
@@ -227,9 +227,9 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
         return data
 
     def _check_reply(self, data: Optional[_T]) -> _T:
-        """raise ArtRequestTimeoutError when an art request got no answer (used to be a bare assert)"""
+        """raise an ArtTimeoutError when an art request got no answer (used to be a bare assert)"""
         if not data:
-            raise exceptions.ArtRequestTimeoutError(
+            raise exceptions.art_timeout_error(
                 "{} did not answer the art request {}".format(self.host, getattr(self, "_last_art_request", None))
             )
         return data
@@ -243,7 +243,7 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
     ) -> Optional[Dict[str, Any]]:
         remaining = self._art_unavailable_until - time.monotonic()
         if remaining > 0:
-            raise exceptions.ArtServiceUnavailableError(
+            raise exceptions.art_unavailable_error(
                 "{} art service is not answering, retry in {:.0f}s".format(self.host, remaining)
             )
         self._check_supported(request_data.get("request"))
@@ -598,7 +598,7 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
             await self.get_api_version()
         try:
             device_info = await self.get_device_info()
-        except (exceptions.ResponseError, exceptions.ArtRequestTimeoutError) as e:
+        except (exceptions.ResponseError, exceptions.ArtTimeoutError) as e:
             # 2017/2018 Frames have no get_device_info
             _LOGGING.debug("no art device info: %s", e)
             device_info = {}
@@ -719,7 +719,7 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
                 return data
         if error:
             raise error
-        raise exceptions.ArtRequestTimeoutError("{} did not answer {}_slideshow_status".format(self.host, action))
+        raise exceptions.art_timeout_error("{} did not answer {}_slideshow_status".format(self.host, action))
 
     @staticmethod
     def _slideshow_fields(duration, type, category):
