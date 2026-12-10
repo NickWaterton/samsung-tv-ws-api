@@ -54,6 +54,8 @@ WATCH_SLOW_INTERVAL = 30
 WATCH_FAST_PERIOD = 60
 WATCH_CHECK_TIMEOUT = 10
 # art events that mean the power state may have changed
+_AWAKE = "awake"   # wakeup event: on, but the mode is not known yet
+_AWAKE_STATES = (ipcontrol.POWER_ON, ipcontrol.POWER_TV, ipcontrol.POWER_ART)
 _POWER_HINT_EVENTS = ("art_mode_changed", "go_to_standby", "wakeup", "set_artmode_status")
 
 
@@ -120,6 +122,7 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
         self._upload_waiters: List[_UploadWaiter] = []   # in upload order, see _match_image_added
         self._artmode_waiters: List[Any] = []   # (mode, future) for set_artmode
         self._power_hint: Optional[asyncio.Event] = None   # set by art events, see watch_power_state
+        self._hinted_state: Optional[str] = None           # the state an art event says the TV is going to
         self._watch_task: Optional["asyncio.Task[None]"] = None
         self.power_state: Optional[str] = None   # last state watch_power_state reported
         self._token_checked = False     # see _get_token_if_needed
@@ -325,6 +328,7 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
                 asyncio.create_task(self.get_artmode())
                 
             if self._power_hint is not None and any(e in sub_event for e in _POWER_HINT_EVENTS):
+                self._hinted_state = self._state_from_event(sub_event, data)
                 self._power_hint.set()
 
             if sub_event in self.callbacks.keys():
@@ -467,6 +471,7 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
         callback: Callable[[str, Optional[str]], Optional[Awaitable[None]]],
         ip_control: Optional[ipcontrol.SamsungTVAsyncIPControl] = None,
         confirm: int = 2,
+        trust_events: bool = True,
     ) -> "asyncio.Task[None]":
         """
         Call callback(new_state, old_state) whenever get_power_state() changes, until stop_watching()
@@ -479,12 +484,33 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
         auto_reconnect keeps the art channel listening for them.
         confirm: a new state is only reported after this many checks in a row agree, so the brief
         in between states while the TV wakes or goes to standby are not reported.
+        trust_events: when the first check after an art event agrees with it (go_to_standby and standby,
+        wakeup and on, tv or art when ip_control is given, art_mode_changed on and art), report it straight away without waiting
+        for the confirm checks.
         ip_control: optional paired SamsungTVAsyncIPControl, the most reliable source, see get_power_state()
         """
         self.stop_watching()
         self._power_hint = asyncio.Event()
-        self._watch_task = asyncio.ensure_future(self._watch_power_state(callback, ip_control, max(confirm, 1)))
+        self._hinted_state = None
+        self._watch_task = asyncio.ensure_future(
+            self._watch_power_state(callback, ip_control, max(confirm, 1), trust_events)
+        )
         return self._watch_task
+
+    @staticmethod
+    def _state_from_event(sub_event: str, data: dict) -> Optional[str]:
+        """
+        The power state an art event announces, for watch_power_state(). art_mode_changed off gives
+        None: art API 6.0 sends it on the way to standby too, so it does not mean TV mode.
+        """
+        if sub_event == 'go_to_standby':
+            return ipcontrol.POWER_STANDBY
+        if 'wakeup' in sub_event:
+            return _AWAKE
+        if sub_event in ('art_mode_changed', 'set_artmode_status'):
+            if data.get('value', data.get('status')) == 'on':
+                return ipcontrol.POWER_ART
+        return None
 
     def stop_watching(self) -> None:
         """stop watch_power_state()"""
@@ -506,6 +532,7 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
         callback: Callable[[str, Optional[str]], Optional[Awaitable[None]]],
         ip_control: Optional[ipcontrol.SamsungTVAsyncIPControl],
         confirm: int,
+        trust_events: bool = True,
     ) -> None:
         loop = asyncio.get_running_loop()
         fast_until = loop.time() + WATCH_FAST_PERIOD
@@ -514,6 +541,7 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
         # stop_watching() (eg from the callback) or a new watch_power_state() ends this one
         while self._watch_task is asyncio.current_task():
             hint = self._power_hint
+            hinted, self._hinted_state = self._hinted_state, None
             if hint is not None:
                 hint.clear()
             try:
@@ -525,7 +553,11 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
                 seen = seen + 1 if state == candidate else 1
                 candidate = state
                 # the first state is reported straight away, later ones once confirmed
-                if self.power_state is None or seen >= confirm:
+                agrees = trust_events and (state == hinted or (
+                    # without IP Control the mode right after a wakeup can still be stale
+                    hinted == _AWAKE and ip_control is not None and state in _AWAKE_STATES
+                ))
+                if self.power_state is None or seen >= confirm or agrees:
                     old, self.power_state = self.power_state, state
                     candidate, seen = None, 0
                     fast_until = loop.time() + WATCH_FAST_PERIOD
