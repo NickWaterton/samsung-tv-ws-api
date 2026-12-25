@@ -232,6 +232,39 @@ async def test_upload(report: str) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("report", [REPORT_2021, REPORT_2022])
+@pytest.mark.parametrize("image", [b"", b"\xff\xd8" + bytes(30)], ids=["empty", "exact-2x-chunk"])
+async def test_upload_wire_framing_and_omit_portrait_matte(report: str, image: bytes) -> None:
+    """Validate D2D wire framing and portrait_matte_id omission over FakeTV sockets.
+
+    FakeTV reads via readexactly(fileLength), so TCP coalescing hides empty write(b"")
+    calls; zero-empty-chunk behavior is enforced directly in tests/test_art.py.
+    """
+    async with FakeTV(report) as tv:
+        art = client(tv)
+        try:
+            assert (
+                await art.upload(
+                    image,
+                    file_type="jpg",
+                    matte="modern_warm",
+                    portrait_matte=None,
+                    CHUNK_SIZE=16,
+                )
+                == "MY_F0001"
+            )
+            assert tv.uploads == [image]
+            send_requests = [r for r in tv.received if r.get("request") == "send_image"]
+            assert len(send_requests) == 1
+            req = send_requests[0]
+            assert req["matte_id"] == "modern_warm"
+            assert req["file_size"] == len(image)
+            assert "portrait_matte_id" not in req
+        finally:
+            await art.close()
+
+
+@pytest.mark.asyncio
 async def test_watch_power_state_sees_standby_event(tv_2021: FakeTV) -> None:
     reported: List[Tuple[str, Optional[str]]] = []
     art = client(tv_2021)
