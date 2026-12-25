@@ -561,7 +561,7 @@ class SamsungTVArt(SamsungTVWSConnection):
             '''
             Return the bytes in CHUNK_SIZE pieces
             '''
-            for pos in range(0, len(data)+1, CHUNK_SIZE):
+            for pos in range(0, len(data), CHUNK_SIZE):
                 yield data[pos: pos+CHUNK_SIZE]
 
         def _stream_chunker(url):
@@ -616,22 +616,24 @@ class SamsungTVArt(SamsungTVWSConnection):
             return self._upload_binary(b"".join(chunker(file)), matte, file_type, timeout)
 
         upload_id = self.get_uuid()
-        data = self._send_art_request(
-            {
-                "request": "send_image",
-                "file_type": file_type,
-                "request_id" : upload_id,
+        send_request: Dict[str, Any] = {
+            "request": "send_image",
+            "file_type": file_type,
+            "request_id": upload_id,
+            "id": self.art_uuid,
+            "conn_info": {
+                "d2d_mode": "socket",
+                "connection_id": random.randrange(4 * 1024 * 1024 * 1024),
                 "id": self.art_uuid,
-                "conn_info": {
-                    "d2d_mode": "socket",
-                    "connection_id": random.randrange(4 * 1024 * 1024 * 1024),
-                    "id": self.art_uuid,
-                },
-                "image_date": date,
-                "matte_id": matte or "none",
-                "portrait_matte_id": portrait_matte or "none",
-                "file_size": file_size,
             },
+            "image_date": date,
+            "matte_id": matte or "none",
+        }
+        if portrait_matte is not None:
+            send_request["portrait_matte_id"] = portrait_matte or "none"
+        send_request["file_size"] = file_size
+        data = self._send_art_request(
+            send_request,
             wait_for_event="ready_to_use"
         )
         data = self._check_reply(data)
