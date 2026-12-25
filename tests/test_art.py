@@ -312,7 +312,7 @@ def test_sync_upload_bytes_chunker_never_emits_empty_chunk(size: int, expected_c
     # First two sendall calls are the 4-byte header length and JSON header.
     body_chunks = [call.args[0] for call in art_socket.sendall.call_args_list[2:]]
     assert len(body_chunks) == expected_chunks
-    assert all(chunk != b"" for chunk in body_chunks)
+    assert b"" not in body_chunks
     assert b"".join(body_chunks) == payload
 
 
@@ -331,48 +331,86 @@ async def test_async_upload_bytes_chunker_never_emits_empty_chunk(size: int, exp
     body_chunks = [call.args[0] for call in writer.write.call_args_list[2:]]
     assert len(body_chunks) == expected_chunks
     assert writer.drain.await_count == expected_chunks
-    assert all(chunk != b"" for chunk in body_chunks)
+    assert b"" not in body_chunks
     assert b"".join(body_chunks) == payload
 
 
+def _assert_send_image_portrait_matte(
+    req: dict[str, object], *, matte_id: str, expected_portrait: str | None
+) -> None:
+    keys = list(json.loads(json.dumps(req)).keys())
+    assert req["matte_id"] == matte_id
+    assert req["file_size"] == 3
+    if expected_portrait is None:
+        assert "portrait_matte_id" not in req
+        assert keys.index("matte_id") == keys.index("file_size") - 1
+    else:
+        assert req["portrait_matte_id"] == expected_portrait
+        assert keys.index("matte_id") == keys.index("portrait_matte_id") - 1
+        assert keys.index("portrait_matte_id") == keys.index("file_size") - 1
+
+
 def test_sync_upload_portrait_matte_optional() -> None:
-    # Default preserves "shadowbox_polar"
+    # Default preserves "shadowbox_polar", wait_for_event kwarg, and JSON key order
     tv, _ = _sync_upload_tv()
     tv.upload(b"img", file_type="jpg", matte="none")
-    req = tv._send_art_request.call_args.args[0]
-    assert req["portrait_matte_id"] == "shadowbox_polar"
+    assert tv._send_art_request.call_args.kwargs == {"wait_for_event": "ready_to_use"}
+    _assert_send_image_portrait_matte(
+        tv._send_art_request.call_args.args[0],
+        matte_id="none",
+        expected_portrait="shadowbox_polar",
+    )
 
     # Explicit "none" and "" preserve "none"
     for value in ("none", ""):
         tv, _ = _sync_upload_tv()
         tv.upload(b"img", file_type="jpg", matte="none", portrait_matte=value)
-        req = tv._send_art_request.call_args.args[0]
-        assert req["portrait_matte_id"] == "none"
+        assert tv._send_art_request.call_args.kwargs == {"wait_for_event": "ready_to_use"}
+        _assert_send_image_portrait_matte(
+            tv._send_art_request.call_args.args[0],
+            matte_id="none",
+            expected_portrait="none",
+        )
 
-    # Explicit None omits portrait_matte_id
-    tv, _ = _sync_upload_tv()
-    tv.upload(b"img", file_type="jpg", matte="none", portrait_matte=None)
-    req = tv._send_art_request.call_args.args[0]
-    assert "portrait_matte_id" not in req
+    # Explicit None omits portrait_matte_id while preserving matte_id, file_size, and key order
+    for matte in ("none", "modern_warm"):
+        tv, _ = _sync_upload_tv()
+        tv.upload(b"img", file_type="jpg", matte=matte, portrait_matte=None)
+        assert tv._send_art_request.call_args.kwargs == {"wait_for_event": "ready_to_use"}
+        _assert_send_image_portrait_matte(
+            tv._send_art_request.call_args.args[0],
+            matte_id=matte,
+            expected_portrait=None,
+        )
 
 
 @pytest.mark.asyncio
 async def test_async_upload_portrait_matte_optional() -> None:
-    # Default preserves "shadowbox_polar"
+    # Default preserves "shadowbox_polar" and JSON key order
     tv, _ = _async_upload_tv()
     await tv.upload(b"img", file_type="jpg", matte="none")
-    req = tv._send_art_request.await_args.args[0]
-    assert req["portrait_matte_id"] == "shadowbox_polar"
+    _assert_send_image_portrait_matte(
+        tv._send_art_request.await_args.args[0],
+        matte_id="none",
+        expected_portrait="shadowbox_polar",
+    )
 
     # Explicit "none" and "" preserve "none"
     for value in ("none", ""):
         tv, _ = _async_upload_tv()
         await tv.upload(b"img", file_type="jpg", matte="none", portrait_matte=value)
-        req = tv._send_art_request.await_args.args[0]
-        assert req["portrait_matte_id"] == "none"
+        _assert_send_image_portrait_matte(
+            tv._send_art_request.await_args.args[0],
+            matte_id="none",
+            expected_portrait="none",
+        )
 
-    # Explicit None omits portrait_matte_id
-    tv, _ = _async_upload_tv()
-    await tv.upload(b"img", file_type="jpg", matte="none", portrait_matte=None)
-    req = tv._send_art_request.await_args.args[0]
-    assert "portrait_matte_id" not in req
+    # Explicit None omits portrait_matte_id while preserving matte_id, file_size, and key order
+    for matte in ("none", "modern_warm"):
+        tv, _ = _async_upload_tv()
+        await tv.upload(b"img", file_type="jpg", matte=matte, portrait_matte=None)
+        _assert_send_image_portrait_matte(
+            tv._send_art_request.await_args.args[0],
+            matte_id=matte,
+            expected_portrait=None,
+        )

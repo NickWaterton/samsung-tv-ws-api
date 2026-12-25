@@ -904,6 +904,12 @@ class SamsungTVAsyncArt(SamsungTVWSAsyncConnection):
         which makes it a URL.
         High quality images will be large, and reading them into memory can be inefficient, so we
         define several methods above to yield their contents in CHUNK_SIZE pieces.
+
+        Defaults to ``portrait_matte="shadowbox_polar"``. Passing ``portrait_matte=None``
+        omits ``portrait_matte_id`` from ``send_image`` (to let TV firmware apply its default
+        or avoid explicit overrides on 2022-2026 Frames). Unlike ``change_matte()`` (which
+        omits ``portrait_matte_id`` for both ``None`` and ``""``), ``upload()`` omits it only
+        for ``None`` and sends ``"none"`` for explicit ``"none"`` or ``""``.
         '''
         async def _bytes_chunker(data):
             '''
